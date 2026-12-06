@@ -1,0 +1,20 @@
+name: Weather
+options:
+  bundleIdPrefix: com.myweather
+targets:
+  Weather:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [WeatherSources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Погода
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.myweather.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"

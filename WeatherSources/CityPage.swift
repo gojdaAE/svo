@@ -1,0 +1,397 @@
+import SwiftUI
+import Charts
+
+struct CityPage: View {
+    @EnvironmentObject var store: WeatherStore
+    let city: City
+    @State private var tab = 0
+    @State private var hourlyMetric: Metric = .temp
+    @State private var sheet: SheetRequest?
+
+    var body: some View {
+        let f = store.forecasts[city.id]
+        let palette = Palette.make(code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
+
+        ZStack {
+            LinearGradient(colors: palette.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 14) {
+                    switcher(palette)
+                    if tab == 1 {
+                        MonthView(city: city)
+                    } else if let f {
+                        hero(f)
+                        HourlyCard(forecast: f, metric: $hourlyMetric)
+                        daysCard(f)
+                        extras(f)
+                        Text("Данные: Open-Meteo.com")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.muted)
+                    } else if let error = store.errors[city.id] {
+                        VStack(spacing: 12) {
+                            Text(error).multilineTextAlignment(.center)
+                            Button("Повторить") { Task { await store.load(city) } }
+                        }
+                        .padding(.top, 120)
+                    } else {
+                        ProgressView().padding(.top, 160)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 90)
+            }
+            .refreshable { await store.load(city) }
+        }
+        .environment(\.palette, palette)
+        .foregroundStyle(palette.ink)
+        .task { if store.forecasts[city.id] == nil { await store.load(city) } }
+        .sheet(item: $sheet) { request in
+            if let f {
+                ChartSheet(forecast: f, air: store.air[city.id] ?? [:], city: city,
+                           metric: request.metric, day: request.day)
+                    .environment(\.palette, palette)
+            }
+        }
+    }
+
+    private func switcher(_ palette: Palette) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(["Прогноз", "Месяц"].enumerated()), id: \.offset) { i, name in
+                Button { tab = i } label: {
+                    Text(name)
+                        .font(.system(size: 14, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(tab == i ? palette.chip : Color.clear, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .background(palette.inner, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.edge, lineWidth: 1))
+    }
+
+    // MARK: Главная карточка
+
+    private func hero(_ f: Forecast) -> some View {
+        let c = f.current
+        let p = Palette.make(code: c.weather_code, isDay: c.is_day == 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(city.name.uppercased())
+                    .font(.system(size: 16, weight: .heavy))
+                    .foregroundStyle(p.muted)
+                Spacer()
+                Chip(text: f.format(c.time, "EEE, d MMM").uppercased().replacingOccurrences(of: ".", with: ""))
+            }
+            HStack {
+                Button { sheet = SheetRequest(metric: .temp, day: 0) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(deg(c.temperature_2m))
+                            .font(.system(size: 82, weight: .heavy))
+                            .minimumScaleFactor(0.6)
+                            .lineLimit(1)
+                        Text(Condition.text(c.weather_code))
+                            .font(.system(size: 19, weight: .heavy))
+                        Text("ощущается \(deg(c.apparent_temperature)) · \(deg(f.daily.temperature_2m_max.first ?? nil)) / \(deg(f.daily.temperature_2m_min.first ?? nil))")
+                            .font(.system(size: 14))
+                            .foregroundStyle(p.muted)
+                    }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Image(systemName: Condition.symbol(c.weather_code, day: c.is_day == 1))
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: 56))
+                    .frame(width: 112, height: 112)
+                    .inner()
+                    .shadow(color: p.shadow, radius: 10, y: 6)
+            }
+            .padding(.vertical, 18)
+            .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headline(f)).font(.system(size: 16, weight: .heavy))
+                Text(precipLine(f)).font(.system(size: 13)).foregroundStyle(p.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .inner()
+        }
+        .padding(18)
+        .glass()
+    }
+
+    private func headline(_ f: Forecast) -> String {
+        let now = f.nowIndex
+        let end = min(now + 12, f.hourly.temperature_2m.count - 1)
+        let slice = f.hourly.temperature_2m[now...end].compactMap { $0 }
+        guard let low = slice.min(), let high = slice.max() else { return "" }
+        let current = f.current.temperature_2m
+        if high - current >= 2 { return "в ближайшие 12 часов потеплеет до \(deg(high))" }
+        if current - low >= 2 { return "в ближайшие 12 часов похолодает до \(deg(low))" }
+        return "ближайшие 12 часов без резких перемен"
+    }
+
+    private func precipLine(_ f: Forecast) -> String {
+        let now = f.nowIndex
+        for i in now..<min(now + 24, f.hourly.time.count) {
+            let rain = f.hourly.precipitation[i] ?? 0
+            let snow = f.hourly.snowfall[i] ?? 0
+            if snow > 0.05 { return "снег около \(f.format(f.hourly.time[i], "HH:mm")), до \(num(snow)) см за час" }
+            if rain > 0.05 { return "осадки около \(f.format(f.hourly.time[i], "HH:mm")), до \(num(rain)) мм за час" }
+        }
+        return "без осадков ближайшие сутки"
+    }
+
+    // MARK: 10 дней
+
+    private func daysCard(_ f: Forecast) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label13(text: "10 дней · нажми для графика").padding(.horizontal, 6)
+            ForEach(0..<min(10, f.daily.time.count), id: \.self) { i in
+                dayRow(f, i)
+            }
+        }
+        .padding(14)
+        .glass()
+    }
+
+    private func dayRow(_ f: Forecast, _ i: Int) -> some View {
+        let code = f.daily.weather_code[i] ?? 3
+        let snow = f.daily.snowfall_sum[i] ?? 0
+        let rain = f.daily.precipitation_sum[i] ?? 0
+        var note = Condition.text(code)
+        if snow > 0.05 { note += ", снег \(num(snow)) см" }
+        else if rain > 0.05 { note += ", \(num(rain)) мм" }
+        let p = Palette.make(code: f.current.weather_code, isDay: f.current.is_day == 1)
+        return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: Condition.symbol(code, day: true))
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: 24))
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
+                        .font(.system(size: 15, weight: .heavy))
+                    Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
+                }
+                Spacer()
+                Text(deg(f.daily.temperature_2m_max[i])).font(.system(size: 17, weight: .heavy))
+                Text(deg(f.daily.temperature_2m_min[i]))
+                    .font(.system(size: 15))
+                    .foregroundStyle(p.muted)
+                    .frame(width: 44, alignment: .trailing)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .inner()
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Ветер, солнце и плитки
+
+    private func extras(_ f: Forecast) -> some View {
+        let c = f.current
+        let now = f.nowIndex
+        let air = store.air[city.id] ?? [:]
+        let aqi = f.hourly.time.indices.contains(now) ? air[f.hourly.time[now]] : nil
+        let uv = f.hourlyValue(f.hourly.uv_index, now) ?? 0
+        let mm = c.pressure_msl * 0.750062
+        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible())]
+
+        return LazyVGrid(columns: columns, spacing: 10) {
+            Button { sheet = SheetRequest(metric: .wind, day: 0) } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label13(text: "Ветер")
+                    ZStack {
+                        Circle().stroke(style: StrokeStyle(lineWidth: 5, dash: [2, 7.4])).opacity(0.7)
+                        Image(systemName: "location.north.fill")
+                            .font(.system(size: 28))
+                            .rotationEffect(.degrees(c.wind_direction_10m + 180))
+                    }
+                    .frame(width: 84, height: 84)
+                    .frame(maxWidth: .infinity)
+                    Text("\(num(c.wind_speed_10m, 0)) м/с, \(windName(c.wind_direction_10m))")
+                        .font(.system(size: 18, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity)
+                .glass()
+            }
+            .buttonStyle(.plain)
+
+            Button { sheet = SheetRequest(metric: .sun, day: 0) } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label13(text: "Солнце")
+                    SunArc(progress: sunProgress(f))
+                        .frame(height: 84)
+                    Text("\(f.format(f.daily.sunrise[0], "HH:mm")) – \(f.format(f.daily.sunset[0], "HH:mm"))")
+                        .font(.system(size: 18, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity)
+                .glass()
+            }
+            .buttonStyle(.plain)
+
+            tile("Влажность", .humidity, "\(Int(c.relative_humidity_2m))%", c.relative_humidity_2m / 100,
+                 note: c.relative_humidity_2m > 80 ? "сыро" : c.relative_humidity_2m < 30 ? "сухо" : "комфортно")
+            tile("Давление", .pressure, "\(Int(mm.rounded())) мм", (mm - 730) / 40, note: "мм рт. ст.")
+            tile("УФ-индекс", .uv, "\(Int(uv.rounded()))", uv / 11,
+                 note: uv < 3 ? "низкий" : uv < 6 ? "умеренный" : "высокий")
+            tile("Воздух", .air, aqi.map { "\(Int($0.rounded()))" } ?? "—", (aqi ?? 0) / 150,
+                 note: aqi.map { $0 <= 50 ? "хорошее" : $0 <= 100 ? "приемлемое" : "плохое" } ?? "нет данных")
+        }
+    }
+
+    private func tile(_ title: String, _ metric: Metric, _ value: String, _ fraction: Double, note: String) -> some View {
+        let p = Palette.make(code: store.forecasts[city.id]?.current.weather_code ?? 0,
+                             isDay: (store.forecasts[city.id]?.current.is_day ?? 1) == 1)
+        return Button { sheet = SheetRequest(metric: metric, day: 0) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Label13(text: title)
+                Text(value).font(.system(size: 24, weight: .heavy))
+                FillBar(fraction: fraction)
+                Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glass()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sunProgress(_ f: Forecast) -> Double {
+        let rise = Double(f.daily.sunrise[0]), set = Double(f.daily.sunset[0]), now = Double(f.current.time)
+        guard set > rise else { return 0 }
+        return min(1, max(0, (now - rise) / (set - rise)))
+    }
+}
+
+struct SunArc: View {
+    @Environment(\.palette) private var p
+    let progress: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let start = CGPoint(x: 10, y: h - 12)
+            let end = CGPoint(x: w - 10, y: h - 12)
+            let control = CGPoint(x: w / 2, y: -h * 0.7)
+            let t = progress
+            let x = (1 - t) * (1 - t) * start.x + 2 * (1 - t) * t * control.x + t * t * end.x
+            let y = (1 - t) * (1 - t) * start.y + 2 * (1 - t) * t * control.y + t * t * end.y
+            ZStack {
+                Path { path in
+                    path.move(to: start)
+                    path.addQuadCurve(to: end, control: control)
+                }
+                .stroke(p.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [3, 6]))
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: h - 12))
+                    path.addLine(to: CGPoint(x: w, y: h - 12))
+                }
+                .stroke(p.accent, lineWidth: 2)
+                Circle().fill(p.accent).frame(width: 16, height: 16).position(x: x, y: y)
+            }
+        }
+    }
+}
+
+// MARK: - Почасовой блок
+
+struct HourlyCard: View {
+    @Environment(\.palette) private var p
+    let forecast: Forecast
+    @Binding var metric: Metric
+
+    private let options: [Metric] = [.temp, .rain, .wind]
+    private let columnWidth: CGFloat = 56
+
+    var body: some View {
+        let f = forecast
+        let start = f.nowIndex
+        let count = min(24, f.hourly.time.count - start)
+        let items: [(label: String, text: String, level: Double)] = (0..<count).map { k in
+            let i = start + k
+            let label = k == 0 ? "сейчас" : f.format(f.hourly.time[i], "HH")
+            switch metric {
+            case .rain:
+                let snow = f.hourly.snowfall[i] ?? 0
+                let rain = f.hourly.precipitation[i] ?? 0
+                return snow > 0.05 ? (label, num(snow) + " см", snow) : (label, num(rain) + " мм", rain)
+            case .wind:
+                let v = f.hourly.wind_speed_10m[i] ?? 0
+                return (label, num(v, 0) + " м/с", v)
+            default:
+                let v = f.hourly.temperature_2m[i] ?? 0
+                return (label, deg(v), v)
+            }
+        }
+        let levels = items.map(\.level)
+        let lo = (levels.min() ?? 0) - (metric == .temp ? 2 : 0)
+        let hi = max((levels.max() ?? 1) + (metric == .temp ? 2 : 0), lo + 1)
+
+        VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                ForEach(options) { m in
+                    Button { metric = m } label: {
+                        Text(m.title)
+                            .font(.system(size: 13, weight: .heavy))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(metric == m ? p.chip : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(0..<items.count, id: \.self) { k in
+                            VStack(spacing: 6) {
+                                Text(items[k].label).font(.system(size: 12)).foregroundStyle(p.muted)
+                                Text(items[k].text).font(.system(size: 15, weight: .heavy))
+                            }
+                            .frame(width: columnWidth)
+                        }
+                    }
+                    Chart {
+                        ForEach(0..<items.count, id: \.self) { k in
+                            if metric == .rain {
+                                BarMark(x: .value("k", Double(k)), y: .value("v", items[k].level), width: 10)
+                                    .foregroundStyle(p.accent)
+                                    .cornerRadius(3)
+                            } else {
+                                AreaMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
+                                    .foregroundStyle(p.accent.opacity(0.16))
+                                    .interpolationMethod(.catmullRom)
+                                LineMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
+                                    .foregroundStyle(p.accent)
+                                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                                    .interpolationMethod(.catmullRom)
+                                PointMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
+                                    .symbolSize(50)
+                                    .foregroundStyle(p.accent)
+                            }
+                        }
+                    }
+                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5))
+                    .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
+                    .chartXAxis(.hidden)
+                    .chartYAxis(.hidden)
+                    .frame(width: columnWidth * CGFloat(items.count), height: 80)
+                }
+            }
+        }
+        .padding(14)
+        .glass()
+    }
+}
