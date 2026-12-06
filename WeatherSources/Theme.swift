@@ -10,6 +10,11 @@ extension Color {
     }
 }
 
+struct ThemeOption: Identifiable {
+    let id: String
+    let name: String
+}
+
 struct Palette {
     var bg: [Color]
     var card: Color
@@ -50,7 +55,20 @@ struct Palette {
         accent: Color(hex: 0xB497FF), edge: Color.white.opacity(0.16),
         shadow: Color.black.opacity(0.45), solid: Color(hex: 0x1D1630))
 
-    static func make(code: Int, isDay: Bool) -> Palette {
+    static let themes: [ThemeOption] = [
+        ThemeOption(id: "auto", name: "Авто, по погоде"), ThemeOption(id: "lilac", name: "Сиреневая"),
+        ThemeOption(id: "mint", name: "Мятная"), ThemeOption(id: "peach", name: "Персиковая"),
+        ThemeOption(id: "dark", name: "Тёмная")
+    ]
+
+    static func make(theme: String = "auto", code: Int, isDay: Bool) -> Palette {
+        switch theme {
+        case "lilac": return .lilac
+        case "mint": return .mint
+        case "peach": return .peach
+        case "dark": return .dark
+        default: break
+        }
         if !isDay { return .dark }
         if Condition.isSnow(code) { return .mint }
         if code >= 95 { return .peach }
@@ -75,9 +93,12 @@ struct Glass: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(p.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(p.card)
+                    .shadow(color: p.shadow, radius: 16, y: 8)
+            }
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
-            .shadow(color: p.shadow, radius: 16, y: 8)
     }
 }
 
@@ -115,8 +136,8 @@ struct Label13: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 13, weight: .heavy))
+        Text(text)
+            .font(.system(size: 14, weight: .bold))
             .foregroundStyle(p.muted)
     }
 }

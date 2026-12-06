@@ -4,27 +4,32 @@ import Charts
 struct CityPage: View {
     @EnvironmentObject var store: WeatherStore
     let city: City
+    var onCities: () -> Void = {}
+    @Environment(\.screenInsets) private var insets
+    @Namespace private var pill
+    @AppStorage("theme") private var themeID = "auto"
+    @State private var showSettings = false
+    @State private var float = false
     @State private var tab = 0
     @State private var hourlyMetric: Metric = .temp
     @State private var sheet: SheetRequest?
 
     var body: some View {
         let f = store.forecasts[city.id]
-        let palette = Palette.make(code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
+        let palette = Palette.make(theme: themeID, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
 
         ZStack {
-            LinearGradient(colors: palette.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
-                .ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 14) {
+                    header(palette)
                     switcher(palette)
                     if tab == 1 {
                         MonthView(city: city)
                     } else if let f {
-                        hero(f)
-                        HourlyCard(forecast: f, metric: $hourlyMetric)
-                        daysCard(f)
-                        extras(f)
+                        hero(f).appear(0)
+                        HourlyCard(forecast: f, metric: $hourlyMetric).appear(0.08)
+                        daysCard(f).appear(0.16)
+                        extras(f).appear(0.24)
                         Text("Данные: Open-Meteo.com")
                             .font(.system(size: 12))
                             .foregroundStyle(palette.muted)
@@ -39,14 +44,17 @@ struct CityPage: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 90)
+                .padding(.top, insets.top + 8)
+                .padding(.bottom, insets.bottom + 24)
             }
             .refreshable { await store.load(city) }
         }
         .environment(\.palette, palette)
         .foregroundStyle(palette.ink)
         .task { if store.forecasts[city.id] == nil { await store.load(city) } }
+        .sheet(isPresented: $showSettings) {
+            SettingsView().environment(\.palette, palette)
+        }
         .sheet(item: $sheet) { request in
             if let f {
                 ChartSheet(forecast: f, air: store.air[city.id] ?? [:], city: city,
@@ -57,41 +65,76 @@ struct CityPage: View {
     }
 
     private func switcher(_ palette: Palette) -> some View {
-        HStack(spacing: 6) {
-            ForEach(Array(["Прогноз", "Месяц"].enumerated()), id: \.offset) { i, name in
-                Button { tab = i } label: {
-                    Text(name)
-                        .font(.system(size: 14, weight: .heavy))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .background(tab == i ? palette.chip : Color.clear, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(Array(["Прогноз", "Месяц"].enumerated()), id: \.offset) { i, name in
+                    Button {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { tab = i }
+                    } label: {
+                        Text(name)
+                            .font(.system(size: 14, weight: .heavy))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background {
+                                if tab == i {
+                                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                        .fill(palette.chip)
+                                        .matchedGeometryEffect(id: "pill", in: pill)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(5)
+            .inner(radius: 24)
         }
-        .padding(5)
-        .background(palette.inner, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.edge, lineWidth: 1))
+    }
+
+    private func header(_ palette: Palette) -> some View {
+        HStack {
+            Button(action: onCities) {
+                HStack(spacing: 8) {
+                    Text(city.name)
+                        .font(.system(size: 26, weight: .heavy))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.muted)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Выбрать город, сейчас \(city.name)")
+            Spacer()
+            Button { showSettings = true } label: {
+                Image(systemName: "paintpalette")
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(width: 48, height: 48)
+                    .inner(radius: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Оформление")
+        }
     }
 
     // MARK: Главная карточка
 
     private func hero(_ f: Forecast) -> some View {
         let c = f.current
-        let p = Palette.make(code: c.weather_code, isDay: c.is_day == 1)
+        let p = Palette.make(theme: themeID, code: c.weather_code, isDay: c.is_day == 1)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(city.name.uppercased())
-                    .font(.system(size: 16, weight: .heavy))
-                    .foregroundStyle(p.muted)
+                Chip(text: capitalized(f.format(c.time, "EEEE, d MMMM")))
                 Spacer()
-                Chip(text: f.format(c.time, "EEE, d MMM").uppercased().replacingOccurrences(of: ".", with: ""))
             }
             HStack {
                 Button { sheet = SheetRequest(metric: .temp, day: 0) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(deg(c.temperature_2m))
-                            .font(.system(size: 82, weight: .heavy))
+                            .font(.system(size: 88, weight: .heavy))
+                            .contentTransition(.numericText())
                             .minimumScaleFactor(0.6)
                             .lineLimit(1)
                         Text(Condition.text(c.weather_code))
@@ -103,12 +146,13 @@ struct CityPage: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Image(systemName: Condition.symbol(c.weather_code, day: c.is_day == 1))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 56))
+                WeatherIcon(code: c.weather_code, day: c.is_day == 1, size: 58)
+                    .offset(y: float ? -5 : 5)
                     .frame(width: 112, height: 112)
                     .inner()
-                    .shadow(color: p.shadow, radius: 10, y: 6)
+                    .onAppear {
+                        withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) { float = true }
+                    }
             }
             .padding(.vertical, 18)
             .padding(.horizontal, 4)
@@ -151,7 +195,7 @@ struct CityPage: View {
 
     private func daysCard(_ f: Forecast) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label13(text: "10 дней · нажми для графика").padding(.horizontal, 6)
+            Label13(text: "Прогноз на 10 дней").padding(.horizontal, 6)
             ForEach(0..<min(10, f.daily.time.count), id: \.self) { i in
                 dayRow(f, i)
             }
@@ -165,15 +209,13 @@ struct CityPage: View {
         let snow = f.daily.snowfall_sum[i] ?? 0
         let rain = f.daily.precipitation_sum[i] ?? 0
         var note = Condition.text(code)
-        if snow > 0.05 { note += ", снег \(num(snow)) см" }
-        else if rain > 0.05 { note += ", \(num(rain)) мм" }
-        let p = Palette.make(code: f.current.weather_code, isDay: f.current.is_day == 1)
+        if snow > 0.05 { note = code >= 71 && Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
+        else if rain > 0.05 { note += " · \(num(rain)) мм" }
+        let p = Palette.make(theme: themeID, code: f.current.weather_code, isDay: f.current.is_day == 1)
         return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
             HStack(spacing: 14) {
-                Image(systemName: Condition.symbol(code, day: true))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 24))
-                    .frame(width: 32)
+                WeatherIcon(code: code, day: true, size: 26)
+                    .frame(width: 34)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
                         .font(.system(size: 15, weight: .heavy))
@@ -252,7 +294,7 @@ struct CityPage: View {
     }
 
     private func tile(_ title: String, _ metric: Metric, _ value: String, _ fraction: Double, note: String) -> some View {
-        let p = Palette.make(code: store.forecasts[city.id]?.current.weather_code ?? 0,
+        let p = Palette.make(theme: themeID, code: store.forecasts[city.id]?.current.weather_code ?? 0,
                              isDay: (store.forecasts[city.id]?.current.is_day ?? 1) == 1)
         return Button { sheet = SheetRequest(metric: metric, day: 0) } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -313,26 +355,26 @@ struct HourlyCard: View {
     @Binding var metric: Metric
 
     private let options: [Metric] = [.temp, .rain, .wind]
-    private let columnWidth: CGFloat = 56
+    private let columnWidth: CGFloat = 62
 
     var body: some View {
         let f = forecast
         let start = f.nowIndex
         let count = min(24, f.hourly.time.count - start)
-        let items: [(label: String, text: String, level: Double)] = (0..<count).map { k in
+        let items: [(label: String, text: String, unit: String, level: Double)] = (0..<count).map { k in
             let i = start + k
             let label = k == 0 ? "сейчас" : f.format(f.hourly.time[i], "HH")
             switch metric {
             case .rain:
                 let snow = f.hourly.snowfall[i] ?? 0
                 let rain = f.hourly.precipitation[i] ?? 0
-                return snow > 0.05 ? (label, num(snow) + " см", snow) : (label, num(rain) + " мм", rain)
+                return snow > 0.05 ? (label, num(snow), "см", snow) : (label, num(rain), "мм", rain)
             case .wind:
                 let v = f.hourly.wind_speed_10m[i] ?? 0
-                return (label, num(v, 0) + " м/с", v)
+                return (label, num(v, 0), "м/с", v)
             default:
                 let v = f.hourly.temperature_2m[i] ?? 0
-                return (label, deg(v), v)
+                return (label, deg(v), "", v)
             }
         }
         let levels = items.map(\.level)
@@ -342,7 +384,7 @@ struct HourlyCard: View {
         VStack(spacing: 12) {
             HStack(spacing: 6) {
                 ForEach(options) { m in
-                    Button { metric = m } label: {
+                    Button { withAnimation(.smooth(duration: 0.4)) { metric = m } } label: {
                         Text(m.title)
                             .font(.system(size: 13, weight: .heavy))
                             .frame(maxWidth: .infinity)
@@ -356,9 +398,15 @@ struct HourlyCard: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         ForEach(0..<items.count, id: \.self) { k in
-                            VStack(spacing: 6) {
+                            VStack(spacing: 3) {
                                 Text(items[k].label).font(.system(size: 12)).foregroundStyle(p.muted)
-                                Text(items[k].text).font(.system(size: 15, weight: .heavy))
+                                Text(items[k].text)
+                                    .font(.system(size: 16, weight: .heavy))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                Text(items[k].unit.isEmpty ? " " : items[k].unit)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(p.muted)
                             }
                             .frame(width: columnWidth)
                         }
@@ -370,8 +418,9 @@ struct HourlyCard: View {
                                     .foregroundStyle(p.accent)
                                     .cornerRadius(3)
                             } else {
-                                AreaMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
-                                    .foregroundStyle(p.accent.opacity(0.16))
+                                AreaMark(x: .value("k", Double(k)), yStart: .value("b", lo), yEnd: .value("v", items[k].level))
+                                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
+                                                                    startPoint: .top, endPoint: .bottom))
                                     .interpolationMethod(.catmullRom)
                                 LineMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
                                     .foregroundStyle(p.accent)
@@ -387,7 +436,7 @@ struct HourlyCard: View {
                     .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: columnWidth * CGFloat(items.count), height: 80)
+                    .frame(width: columnWidth * CGFloat(items.count), height: 96)
                 }
             }
         }

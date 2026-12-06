@@ -52,14 +52,16 @@ struct MonthView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            dayCard
-            calendarCard
-            summaryCard
+            dayCard.appear(0)
+            calendarCard.appear(0.08)
+            summaryCard.appear(0.16)
             Text("Норма — среднее за 1991–2020 по реанализу ERA5 для того же числа. Данные: Open-Meteo.com")
                 .font(.system(size: 12))
                 .foregroundStyle(p.muted)
                 .multilineTextAlignment(.center)
         }
+        .animation(.smooth, value: selectedDay)
+        .animation(.smooth, value: month)
         .task(id: "\(year)-\(month)") {
             day = nil
             await monitor.load(city: city, year: year, month: month)
@@ -75,6 +77,7 @@ struct MonthView: View {
             Text(stat?.deviation.map { signed($0) + "°" } ?? (monitor.loading ? "…" : "—"))
                 .font(.system(size: 56, weight: .heavy))
                 .padding(.top, 6)
+                .contentTransition(.numericText())
             Text(words(stat?.deviation))
                 .font(.system(size: 15, weight: .heavy))
             HStack(spacing: 8) {
@@ -123,8 +126,16 @@ struct MonthView: View {
         let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
         return VStack(spacing: 10) {
-            pager(title: String(year), back: { shift(-12) }, forward: { shift(12) }, canForward: canMove(12))
-            pager(title: monthNames[month - 1], back: { shift(-1) }, forward: { shift(1) }, canForward: canMove(1))
+            HStack(spacing: 6) {
+                navButton("chevron.left.2", label: "Предыдущий год", action: { shift(-12) }, enabled: true)
+                navButton("chevron.left", label: "Предыдущий месяц", action: { shift(-1) }, enabled: true)
+                Text("\(monthNames[month - 1]) \(String(year))")
+                    .font(.system(size: 17, weight: .heavy))
+                    .frame(maxWidth: .infinity)
+                    .contentTransition(.numericText())
+                navButton("chevron.right", label: "Следующий месяц", action: { shift(1) }, enabled: canMove(1))
+                navButton("chevron.right.2", label: "Следующий год", action: { shift(12) }, enabled: canMove(12))
+            }
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(weekdays, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(p.muted) }
                 ForEach(0..<offset, id: \.self) { _ in Color.clear.frame(height: 1) }
@@ -155,6 +166,7 @@ struct MonthView: View {
                 .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .opacity(enabled ? 1 : 0.35)
         }
+        .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(label)
     }
@@ -169,14 +181,15 @@ struct MonthView: View {
             return strong ? Color(hex: 0xB4530F) : Color(hex: 0xFFD8A8)
         }()
         let text: Color = dev == nil ? p.muted : (strong ? .white : Color(hex: 0x10233F))
-        return Button { day = d } label: {
+        return Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { day = d } } label: {
             VStack(spacing: 0) {
-                Text("\(d)").font(.system(size: 11))
-                Text(dev.map { signed($0) } ?? "·").font(.system(size: 12, weight: .heavy))
+                Text("\(d)").font(.system(size: dev == nil ? 14 : 11))
+                if let dev { Text(signed(dev)).font(.system(size: 12, weight: .heavy)) }
             }
+            .opacity(dev == nil ? 0.55 : 1)
             .foregroundStyle(text)
             .frame(maxWidth: .infinity)
-            .frame(height: 52)
+            .frame(height: 48)
             .background(fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(selectedDay == d ? p.ink : Color.clear, lineWidth: 2))

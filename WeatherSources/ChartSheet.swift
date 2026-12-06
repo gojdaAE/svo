@@ -87,7 +87,9 @@ struct ChartSheet: View {
                         .font(.system(size: 14))
                         .foregroundStyle(p.muted)
                     Text(main.map { s.format($0.y) } ?? "нет данных")
-                        .font(.system(size: 48, weight: .heavy))
+                        .font(.system(size: 52, weight: .heavy))
+                        .contentTransition(.numericText())
+                        .animation(.snappy(duration: 0.2), value: hour)
                     if let second {
                         Text("\(s.secondName) \(s.format(second.y))")
                             .font(.system(size: 15, weight: .bold))
@@ -103,16 +105,22 @@ struct ChartSheet: View {
                 }
 
                 chart(s, hour: hour)
-                    .frame(height: 230)
+                    .frame(height: 280)
+                    .padding(.top, 6)
 
                 Text(s.legend)
                     .font(.system(size: 13))
                     .foregroundStyle(p.muted)
+
+                facts(s)
             }
             .padding(16)
         }
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
+        .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
+        .animation(.smooth(duration: 0.35), value: metric)
+        .animation(.smooth(duration: 0.35), value: day)
         .presentationDetents([.large])
         .presentationCornerRadius(34)
     }
@@ -125,8 +133,9 @@ struct ChartSheet: View {
                         .foregroundStyle(p.accent)
                         .cornerRadius(3)
                 } else {
-                    AreaMark(x: .value("Час", pt.x), y: .value("Значение", pt.y))
-                        .foregroundStyle(p.accent.opacity(0.18))
+                    AreaMark(x: .value("Час", pt.x), yStart: .value("Низ", s.lo), yEnd: .value("Значение", pt.y))
+                        .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.35), p.accent.opacity(0.02)],
+                                                        startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.catmullRom)
                     LineMark(x: .value("Час", pt.x), y: .value("Значение", pt.y), series: .value("Ряд", "основной"))
                         .foregroundStyle(p.accent)
@@ -174,6 +183,29 @@ struct ChartSheet: View {
         }
     }
 
+    @ViewBuilder
+    private func facts(_ s: Series) -> some View {
+        if let lo = s.main.min(by: { $0.y < $1.y }), let hi = s.main.max(by: { $0.y < $1.y }) {
+            let avg = s.main.map(\.y).reduce(0, +) / Double(s.main.count)
+            HStack(spacing: 8) {
+                factBox("минимум", s.format(lo.y), String(format: "в %02d:00", Int(lo.x)))
+                factBox("максимум", s.format(hi.y), String(format: "в %02d:00", Int(hi.x)))
+                factBox("среднее", s.format(avg), "за сутки")
+            }
+        }
+    }
+
+    private func factBox(_ title: String, _ value: String, _ note: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value).font(.system(size: 17, weight: .heavy)).minimumScaleFactor(0.7).lineLimit(1)
+            Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .inner()
+    }
+
     private func dayTitle(_ i: Int) -> String {
         i == 0 ? "сегодня" : forecast.format(forecast.daily.time[i], "d MMMM")
     }
@@ -191,10 +223,8 @@ struct ChartSheet: View {
                     .foregroundStyle(p.muted)
                 Text(forecast.format(forecast.daily.time[i], "d"))
                     .font(.system(size: 20, weight: .heavy))
-                Image(systemName: Condition.symbol(code, day: true))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 20))
-                    .frame(height: 24)
+                WeatherIcon(code: code, day: true, size: 22)
+                    .frame(height: 26)
                 Text(deg(forecast.daily.temperature_2m_max[i]))
                     .font(.system(size: 14, weight: .heavy))
             }
