@@ -143,46 +143,65 @@ struct CityPage: View {
 
     // MARK: 10 дней
 
+    /// Компактный список: одна строка на день, без вложенных карточек.
     private func daysCard(_ f: Forecast) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label13(text: "Прогноз на 10 дней").padding(.horizontal, 6)
-            ForEach(0..<min(10, f.daily.time.count), id: \.self) { i in
-                dayRow(f, i)
+        let count = min(10, f.daily.time.count)
+        let lows = (0..<count).compactMap { f.daily.temperature_2m_min[$0] }
+        let highs = (0..<count).compactMap { f.daily.temperature_2m_max[$0] }
+        let lo = lows.min() ?? 0
+        let hi = max(highs.max() ?? 1, lo + 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            Label13(text: "Прогноз на 10 дней").padding(.horizontal, 6).padding(.bottom, 6)
+            ForEach(0..<count, id: \.self) { i in
+                if i > 0 { Rectangle().fill(p.ink.opacity(0.08)).frame(height: 1) }
+                dayRow(f, i, lo: lo, hi: hi)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
         .glass()
     }
 
-    private func dayRow(_ f: Forecast, _ i: Int) -> some View {
+    private func dayRow(_ f: Forecast, _ i: Int, lo: Double, hi: Double) -> some View {
         let code = f.daily.weather_code[i] ?? 3
         let snow = f.daily.snowfall_sum[i] ?? 0
         let rain = f.daily.precipitation_sum[i] ?? 0
-        var note = Condition.text(code)
-        if snow > 0.05 { note = code >= 71 && Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
-        else if rain > 0.05 { note += " · \(num(rain)) мм" }
+        let amount = snow > 0.05 ? "\(num(snow)) см" : rain > 0.05 ? "\(num(rain)) мм" : ""
+        let dayLow = f.daily.temperature_2m_min[i]
+        let dayHigh = f.daily.temperature_2m_max[i]
+        var title = "Сегодня"
+        if i > 0 {
+            title = capitalized(f.format(f.daily.time[i], "EEE, d MMM")).replacingOccurrences(of: ".", with: "")
+        }
         return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
-            HStack(spacing: 10) {
-                WeatherIcon(code: code, day: true, size: 26)
-                    .frame(width: 34)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text((i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
-                         + ", " + f.format(f.daily.time[i], "d MMMM"))
-                        .font(.system(size: 15, weight: .heavy))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
-                }
-                Spacer()
-                Text(deg(f.daily.temperature_2m_max[i])).font(.system(size: 17, weight: .heavy))
-                Text(deg(f.daily.temperature_2m_min[i]))
-                    .font(.system(size: 15))
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 14, weight: .heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: 80, alignment: .leading)
+                WeatherIcon(code: code, day: true, size: 20)
+                    .frame(width: 26)
+                Text(amount)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x3F8CFF))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: 40, alignment: .leading)
+                Text(deg(dayLow))
+                    .font(.system(size: 14))
                     .foregroundStyle(p.muted)
-                    .frame(width: 40, alignment: .trailing)
+                    .frame(width: 34, alignment: .trailing)
+                DayRangeBar(min: dayLow ?? lo, max: dayHigh ?? hi, lo: lo, hi: hi,
+                            marker: i == 0 ? f.current.temperature_2m : nil)
+                    .frame(height: 6)
+                Text(deg(dayHigh))
+                    .font(.system(size: 14, weight: .heavy))
+                    .frame(width: 34, alignment: .leading)
             }
-            .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .inner()
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }
@@ -402,5 +421,49 @@ struct HourlyCard: View {
         }
         .padding(14)
         .glass()
+    }
+}
+
+/// Полоска суточного диапазона: цвет от холодного к тёплому, у «сегодня» — точка текущей температуры.
+struct DayRangeBar: View {
+    @Environment(\.palette) private var p
+    let min: Double
+    let max: Double
+    let lo: Double
+    let hi: Double
+    var marker: Double?
+
+    private static let stops: [(Double, UInt32)] = [(-25, 0x7A5CF0), (-10, 0x4A8DFF), (0, 0x5BC8F5),
+                                                    (10, 0x6EDB8F), (18, 0xF5D94A), (26, 0xFF9B3D), (34, 0xF0483C)]
+
+    private static func color(_ t: Double) -> Color {
+        var best = stops[0]
+        for s in stops where abs(s.0 - t) < abs(best.0 - t) { best = s }
+        return Color(hex: best.1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let span = Swift.max(hi - lo, 1)
+            let w = geo.size.width
+            let x0 = CGFloat((min - lo) / span) * w
+            let width = Swift.max(CGFloat((max - min) / span) * w, 8)
+            ZStack(alignment: .leading) {
+                Capsule().fill(p.chip)
+                Capsule()
+                    .fill(LinearGradient(colors: [Self.color(min), Self.color(max)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: width)
+                    .offset(x: x0)
+                if let marker {
+                    let mx = CGFloat((Swift.min(Swift.max(marker, lo), hi) - lo) / span) * w
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: .black.opacity(0.35), radius: 1.5)
+                        .offset(x: Swift.min(Swift.max(mx - 4, 0), w - 8))
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
     }
 }
