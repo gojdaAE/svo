@@ -25,12 +25,23 @@ enum OpenMeteo {
 /// Если App Group не включена, виджет покажет Екатеринбург и автотему.
 enum SharedStore {
     /// Замени на свой идентификатор и включи такую же группу в обоих таргетах.
-    static let group = "group.com.example.weather"
+    static let group = "group.com.example.weather.shared"
 
     private static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
 
     static func saveCity(_ city: City) {
         if let data = try? JSONEncoder().encode(city) { defaults.set(data, forKey: "widget.city") }
+    }
+
+    /// Все города приложения: из них пользователь выбирает город в настройках виджета.
+    static func saveCities(_ cities: [City]) {
+        if let data = try? JSONEncoder().encode(cities) { defaults.set(data, forKey: "widget.cities") }
+    }
+
+    static func loadCities() -> [City] {
+        guard let data = defaults.data(forKey: "widget.cities"),
+              let cities = try? JSONDecoder().decode([City].self, from: data) else { return [] }
+        return cities
     }
 
     static func loadCity() -> City {

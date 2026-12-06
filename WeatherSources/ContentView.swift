@@ -70,8 +70,9 @@ struct ContentView: View {
         }
         .onAppear { if page == nil { page = pages.first } }
         .task(id: city.id) { await store.refreshIfStale(city) }
-        .task(id: store.cities.first?.id) {
-            // Виджет показывает первый город списка и ту же тему.
+        .task(id: store.cities) {
+            // Виджет: список городов для выбора, первый город по умолчанию и та же тема.
+            SharedStore.saveCities(store.cities)
             if let first = store.cities.first { SharedStore.saveCity(first) }
             SharedStore.saveTheme(themeID)
             WidgetCenter.shared.reloadAllTimelines()
