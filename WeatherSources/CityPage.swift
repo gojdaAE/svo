@@ -143,64 +143,55 @@ struct CityPage: View {
 
     // MARK: 10 дней
 
-    /// Горизонтальная лента высоких карточек, как в Яндекс Погоде: день, дата, значок, днём и ночью.
     private func daysCard(_ f: Forecast) -> some View {
-        let count = min(10, f.daily.time.count)
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Label13(text: "Прогноз на 10 дней").padding(.horizontal, 6)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 10) {
-                    ForEach(0..<count, id: \.self) { i in dayCard(f, i) }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, 2)
+            ForEach(0..<min(10, f.daily.time.count), id: \.self) { i in
+                dayRow(f, i)
             }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollClipDisabled()
         }
         .padding(14)
         .glass()
     }
 
-    private func dayCard(_ f: Forecast, _ i: Int) -> some View {
+    /// Горизонтальная карточка дня: день недели и дата, под ними — погода и осадки.
+    private func dayRow(_ f: Forecast, _ i: Int) -> some View {
         let code = f.daily.weather_code[i] ?? 3
         let snow = f.daily.snowfall_sum[i] ?? 0
         let rain = f.daily.precipitation_sum[i] ?? 0
-        let amount = snow > 0.05 ? "\(num(snow)) см" : rain > 0.05 ? "\(num(rain)) мм" : "без осадков"
-        let wet = snow > 0.05 || rain > 0.05
-        let title = i == 0 ? "Сегодня" : i == 1 ? "Завтра" : capitalized(f.format(f.daily.time[i], "EEE"))
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        var note = Condition.text(code)
+        if snow > 0.05 { note = Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
+        else if rain > 0.05 { note += " · \(num(rain)) мм" }
+        let weekday = i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE"))
         return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
-            VStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 16, weight: .heavy))
+            HStack(spacing: 12) {
+                WeatherIcon(code: code, day: true, size: 28)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(weekday).font(.system(size: 15, weight: .heavy))
+                        Text(f.format(f.daily.time[i], "d MMMM"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(p.muted)
+                    }
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(f.format(f.daily.time[i], "d MMMM"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(p.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                WeatherIcon(code: code, day: true, size: 38)
-                    .frame(height: 48)
-                    .padding(.top, 4)
-                Text(deg(f.daily.temperature_2m_max[i]))
-                    .font(.system(size: 24, weight: .heavy))
+                    .minimumScaleFactor(0.75)
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 6)
+                Text(deg(f.daily.temperature_2m_max[i])).font(.system(size: 17, weight: .heavy))
                 Text(deg(f.daily.temperature_2m_min[i]))
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 15))
                     .foregroundStyle(p.muted)
-                Text(amount)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(wet ? Color(hex: 0x3F8CFF) : p.muted.opacity(0.7))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.top, 2)
+                    .frame(width: 40, alignment: .trailing)
             }
-            .padding(.vertical, 16)
-            .padding(.horizontal, 6)
-            .frame(width: 96)
-            .background(i == 0 ? p.chip : p.inner, in: shape)
-            .overlay(shape.strokeBorder(i == 0 ? p.accent.opacity(0.7) : p.edge, lineWidth: i == 0 ? 2 : 1))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .inner()
         }
         .buttonStyle(PressStyle())
     }
