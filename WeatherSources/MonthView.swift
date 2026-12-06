@@ -62,6 +62,7 @@ struct MonthView: View {
         }
         .animation(.smooth, value: selectedDay)
         .animation(.smooth, value: month)
+        .sensoryFeedback(.selection, trigger: selectedDay)
         .task(id: "\(year)-\(month)") {
             day = nil
             await monitor.load(city: city, year: year, month: month)
@@ -141,21 +142,23 @@ struct MonthView: View {
                 ForEach(0..<offset, id: \.self) { _ in Color.clear.frame(height: 1) }
                 ForEach(1...length, id: \.self) { d in cell(d) }
             }
-            Text("В клетке отклонение от нормы: синий холоднее, оранжевый теплее")
-                .font(.system(size: 12))
-                .foregroundStyle(p.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .center) {
+                Text("В клетке отклонение от нормы: синий холоднее, оранжевый теплее")
+                    .font(.system(size: 12))
+                    .foregroundStyle(p.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isCurrent {
+                    Button {
+                        withAnimation(.smooth) { year = now.year; month = now.month }
+                    } label: {
+                        Chip(text: "Сегодня")
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
         }
         .padding(14)
         .glass()
-    }
-
-    private func pager(title: String, back: @escaping () -> Void, forward: @escaping () -> Void, canForward: Bool) -> some View {
-        HStack(spacing: 8) {
-            navButton("chevron.left", label: "Назад", action: back, enabled: true)
-            Text(title).font(.system(size: 16, weight: .heavy)).frame(maxWidth: .infinity)
-            navButton("chevron.right", label: "Вперёд", action: forward, enabled: canForward)
-        }
     }
 
     private func navButton(_ symbol: String, label: String, action: @escaping () -> Void, enabled: Bool) -> some View {
@@ -166,7 +169,7 @@ struct MonthView: View {
                 .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .opacity(enabled ? 1 : 0.35)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .disabled(!enabled)
         .accessibilityLabel(label)
     }
@@ -194,7 +197,7 @@ struct MonthView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(selectedDay == d ? p.ink : Color.clear, lineWidth: 2))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     private func canMove(_ delta: Int) -> Bool {

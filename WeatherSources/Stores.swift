@@ -25,27 +25,27 @@ final class WeatherStore: ObservableObject {
         if !cities.contains(where: { $0.id == city.id }) { cities.append(city) }
     }
 
+    @Published var loadedAt: [Int: Date] = [:]
+    private var inflight = Set<Int>()
+
     func load(_ city: City) async {
-        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
-        c.queryItems = [
-            .init(name: "latitude", value: String(city.latitude)),
-            .init(name: "longitude", value: String(city.longitude)),
-            .init(name: "current", value: "temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation"),
-            .init(name: "hourly", value: "temperature_2m,apparent_temperature,weather_code,is_day,precipitation,snowfall,wind_speed_10m,wind_gusts_10m,relative_humidity_2m,pressure_msl,uv_index"),
-            .init(name: "daily", value: "weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_sum,snowfall_sum"),
-            .init(name: "forecast_days", value: "10"),
-            .init(name: "wind_speed_unit", value: "ms"),
-            .init(name: "timezone", value: "auto"),
-            .init(name: "timeformat", value: "unixtime")
-        ]
+        guard inflight.insert(city.id).inserted else { return }
+        defer { inflight.remove(city.id) }
         do {
-            let (data, _) = try await URLSession.shared.data(from: c.url!)
+            let (data, _) = try await URLSession.shared.data(from: OpenMeteo.forecastURL(city))
             forecasts[city.id] = try JSONDecoder().decode(Forecast.self, from: data)
+            loadedAt[city.id] = Date()
             errors[city.id] = nil
         } catch {
             errors[city.id] = error.localizedDescription
         }
         await loadAir(city)
+    }
+
+    /// Обновляет, только если данным больше десяти минут.
+    func refreshIfStale(_ city: City, after seconds: TimeInterval = 600) async {
+        if let t = loadedAt[city.id], Date().timeIntervalSince(t) < seconds { return }
+        await load(city)
     }
 
     private func loadAir(_ city: City) async {
