@@ -60,8 +60,13 @@ struct ContentView: View {
                 .scrollPosition(id: $page)
                 .ignoresSafeArea()
 
+                // Шапка и точки сами добавляют отступ на вырез/«чёлку» (safeAreaInsets),
+                // поэтому сами игнорируют безопасную зону — иначе отступ считается дважды
+                // и шапка уезжает вниз на контент.
                 topBar(pal, top: geo.safeAreaInsets.top)
+                    .ignoresSafeArea()
                 dots(pal, bottom: geo.safeAreaInsets.bottom)
+                    .ignoresSafeArea()
             }
             .environment(\.palette, pal)
             .environment(\.screenInsets, geo.safeAreaInsets)
