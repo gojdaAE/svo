@@ -61,3 +61,12 @@ targets:
       properties:
         com.apple.security.application-groups:
           - "group.com.example.weather.shared"
+
+schemes:
+  Weather:
+    build:
+      targets:
+        WeatherApp: all
+        WeatherWidget: all
+    archive:
+      config: Release
