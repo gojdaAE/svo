@@ -27,7 +27,7 @@ targets:
       - path: WeatherSources/Models.swift
       - path: WeatherSources/Theme.swift
       - path: WeatherSources/Sky.swift
-      - path: Assets.xcassets
+      - path: Assets
     settings:
       base:
         INFOPLIST_KEY_CFBundleDisplayName: "Погода"
