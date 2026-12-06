@@ -61,7 +61,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: "${BUNDLE_ID_PREFIX}.WeatherWidget"
+        PRODUCT_BUNDLE_IDENTIFIER: "com.example.weather.WeatherApp.WeatherWidget"
         INFOPLIST_KEY_CFBundleDisplayName: "Погода"
         CODE_SIGN_ENTITLEMENTS: Config/WeatherWidget.entitlements
         SKIP_INSTALL: true
