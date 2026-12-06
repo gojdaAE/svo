@@ -101,13 +101,13 @@ struct ContentView: View {
 
     private func topBar(_ palette: Palette, top: CGFloat) -> some View {
         VStack(spacing: 0) {
-            VStack(spacing: 10) {
+            VStack(spacing: 14) {
                 header(palette)
                 switcher(palette)
             }
             .padding(.horizontal, Layout.side)
-            .padding(.top, top + 4)
-            .padding(.bottom, 12)
+            .padding(.top, top + 8)
+            .padding(.bottom, 20)
             .background {
                 Rectangle()
                     .fill(.ultraThinMaterial)
@@ -136,6 +136,7 @@ struct ContentView: View {
                         .foregroundStyle(palette.muted)
                 }
                 .padding(.vertical, 6)
+                .padding(.leading, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())

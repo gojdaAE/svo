@@ -162,12 +162,15 @@ struct CityPage: View {
         if snow > 0.05 { note = code >= 71 && Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
         else if rain > 0.05 { note += " · \(num(rain)) мм" }
         return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 WeatherIcon(code: code, day: true, size: 26)
                     .frame(width: 34)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
+                    Text((i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
+                         + ", " + f.format(f.daily.time[i], "d MMMM"))
                         .font(.system(size: 15, weight: .heavy))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
                 }
                 Spacer()
@@ -175,9 +178,9 @@ struct CityPage: View {
                 Text(deg(f.daily.temperature_2m_min[i]))
                     .font(.system(size: 15))
                     .foregroundStyle(p.muted)
-                    .frame(width: 44, alignment: .trailing)
+                    .frame(width: 40, alignment: .trailing)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .inner()
         }
@@ -200,13 +203,17 @@ struct CityPage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label13(text: "Ветер")
                     ZStack {
-                        Circle().stroke(style: StrokeStyle(lineWidth: 5, dash: [2, 7.4])).opacity(0.7)
+                        Circle()
+                            .inset(by: 3)
+                            .stroke(style: StrokeStyle(lineWidth: 4, dash: [2, 7.4]))
+                            .opacity(0.7)
                         Image(systemName: "location.north.fill")
-                            .font(.system(size: 28))
+                            .font(.system(size: 26))
                             .rotationEffect(.degrees(c.wind_direction_10m + 180))
                     }
-                    .frame(width: 84, height: 84)
+                    .frame(width: 76, height: 76)
                     .frame(maxWidth: .infinity)
+                    .frame(height: 92)
                     Text("\(num(c.wind_speed_10m, 0)) м/с, \(windName(c.wind_direction_10m))")
                         .font(.system(size: 18, weight: .heavy))
                         .frame(maxWidth: .infinity)

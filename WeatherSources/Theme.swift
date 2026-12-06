@@ -15,7 +15,7 @@ enum Layout {
     /// Поле карточек слева и справа.
     static let side: CGFloat = 16
     /// Высота плавающей шапки (город + переключатель) без верхнего выреза.
-    static let topBar: CGFloat = 128
+    static let topBar: CGFloat = 158
 }
 
 struct ThemeOption: Identifiable {
