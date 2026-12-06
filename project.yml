@@ -54,6 +54,10 @@ targets:
       - path: WeatherSources/Models.swift
       - path: WeatherSources/Theme.swift
       - path: WeatherSources/Sky.swift
+    info:
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "${BUNDLE_ID_PREFIX}.WeatherWidget"
