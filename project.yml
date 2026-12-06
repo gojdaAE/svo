@@ -12,6 +12,8 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: "YES"
+    INFOPLIST_KEY_CFBundleShortVersionString: "1.0"
+    INFOPLIST_KEY_CFBundleVersion: "1"
 
 targets:
   WeatherApp:
@@ -54,9 +56,11 @@ targets:
       - path: WeatherSources/Models.swift
       - path: WeatherSources/Theme.swift
       - path: WeatherSources/Sky.swift
-    info:
-      path: WeatherWidget/Info.plist    
-      properties:
+      info:
+        path: WeatherWidget/Info.plist
+        properties:
+          CFBundleShortVersionString: "1.0"
+         CFBundleVersion: "1"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
