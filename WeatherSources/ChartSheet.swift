@@ -52,6 +52,9 @@ struct ChartSheet: View {
     @State private var scrubbing = false
     /// Контент прокручен до самого верха (иначе свайп вниз — это обычная прокрутка).
     @State private var atTop = true
+    @State private var touchStart: Date?
+    @State private var touchMode = 0
+    @State private var lastSwipe = Date.distantPast
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
         self.forecast = forecast
@@ -181,7 +184,7 @@ struct ChartSheet: View {
 
             chart(s, hour: hour)
                 .frame(height: 280)
-                .padding(.top, 6)
+                .padding(.top, 22)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.legend)
@@ -205,9 +208,16 @@ struct ChartSheet: View {
                 guard !scrubbing else { return }
                 let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
-                if dx > 0, v.startLocation.x < 44 || day == 0 { dismiss(); return }
-                step(dx < 0 ? 1 : -1)
+                swipeDays(dx, startX: v.startLocation.x)
             }
+    }
+
+    /// Общая обработка горизонтального свайпа (защита от двойного срабатывания: график + область вокруг).
+    private func swipeDays(_ dx: CGFloat, startX: CGFloat) {
+        guard Date().timeIntervalSince(lastSwipe) > 0.4 else { return }
+        lastSwipe = Date()
+        if dx > 0, startX < 44 || day == 0 { dismiss(); return }
+        step(dx < 0 ? 1 : -1)
     }
 
     private func step(_ delta: Int) {
@@ -270,27 +280,39 @@ struct ChartSheet: View {
                 Rectangle()
                     .fill(Color.clear)
                     .contentShape(Rectangle())
-                    // Быстрый свайп проходит мимо и листает дни, а удержание включает «прощупывание».
+                    // Один жест вместо нескольких: быстрый горизонтальный свайп листает дни,
+                    // касание выбирает час, удержание (0,2 с) включает «прощупывание».
                     .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.18)
-                            .sequenced(before: DragGesture(minimumDistance: 0))
-                            .onChanged { value in
-                                if case .second(_, let drag?) = value {
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                if touchStart == nil { touchStart = Date(); touchMode = 0 }
+                                let moved = hypot(v.translation.width, v.translation.height)
+                                let held = Date().timeIntervalSince(touchStart ?? Date())
+                                if touchMode == 0 {
+                                    if held >= 0.2, moved < 14 { touchMode = 1 }   // прощупывание
+                                    else if moved >= 14 { touchMode = held < 0.2 || moved > 40 ? 2 : 1 }
+                                }
+                                if touchMode == 1 {
                                     scrubbing = true
-                                    if let h = hourAt(drag.location.x, proxy, geo) { selected = h }
+                                    if let h = hourAt(v.location.x, proxy, geo) { selected = h }
                                 }
                             }
-                            .onEnded { _ in
-                                Task {
-                                    try? await Task.sleep(for: .milliseconds(150))
-                                    scrubbing = false
+                            .onEnded { v in
+                                let mode = touchMode
+                                touchStart = nil
+                                touchMode = 0
+                                let dx = v.translation.width, dy = v.translation.height
+                                if mode == 1 {
+                                    Task {
+                                        try? await Task.sleep(for: .milliseconds(150))
+                                        scrubbing = false
+                                    }
+                                } else if abs(dx) < 10, abs(dy) < 10 {
+                                    if let h = hourAt(v.location.x, proxy, geo) { selected = h }
+                                } else if abs(dx) > 60, abs(dx) > abs(dy) * 1.6 {
+                                    swipeDays(dx, startX: v.startLocation.x)
                                 }
                             }
-                    )
-                    .simultaneousGesture(
-                        SpatialTapGesture().onEnded { tap in
-                            if let h = hourAt(tap.location.x, proxy, geo) { selected = h }
-                        }
                     )
             }
         }
