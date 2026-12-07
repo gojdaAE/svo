@@ -19,6 +19,17 @@ enum OpenMeteo {
         ]
         return c.url!
     }
+
+    /// Поиск города по названию (используется виджетом, когда город введён текстом).
+    static func geocodeURL(_ name: String, count: Int = 1) -> URL {
+        var c = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+        c.queryItems = [
+            .init(name: "name", value: name),
+            .init(name: "count", value: String(count)),
+            .init(name: "language", value: "ru")
+        ]
+        return c.url!
+    }
 }
 
 /// Общее хранилище приложения и виджета (App Group).
@@ -27,7 +38,16 @@ enum SharedStore {
     /// Замени на свой идентификатор и включи такую же группу в обоих таргетах.
     static let group = "group.com.example.weather.shared"
 
-    private static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
+    /// `UserDefaults(suiteName:)` на iOS не возвращает nil, даже если App Group вырезана или переименована при
+    /// переподписи (бесплатный Apple ID, Sideloadly и т. п.): тогда читается «мёртвый» контейнер, а запись молча теряется.
+    /// Поэтому доступность группы проверяем через FileManager и без неё работаем с обычным `.standard`.
+    private static let defaults: UserDefaults = {
+        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil,
+           let shared = UserDefaults(suiteName: group) {
+            return shared
+        }
+        return .standard
+    }()
 
     static func saveCity(_ city: City) {
         if let data = try? JSONEncoder().encode(city) { defaults.set(data, forKey: "widget.city") }

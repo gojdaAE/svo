@@ -5,8 +5,11 @@ import AppIntents
 // Таргет WeatherWidget. Нужны файлы: Models.swift, Theme.swift, Sky.swift, Shared.swift и этот.
 //
 // Два виджета:
-//  • «Погода» — малый, средний, большой и три для экрана блокировки; город выбирается в настройках виджета.
-//  • «Показатель» — малый: ощущается, ветер, влажность, давление, УФ, осадки, солнце.
+//  • «Погода» — малый, средний, большой и три для экрана блокировки. Сделан на StaticConfiguration (без AppIntents),
+//    потому что AppIntentConfiguration ломается, когда сайдлоадер меняет Bundle ID. Город: первый в списке приложения
+//    (если работает App Group), иначе Екатеринбург.
+//  • «Показатель» — малый и средний: ощущается, ветер, влажность, давление, УФ, осадки, солнце. Город выбирается
+//    из списка приложения или вводится текстом в настройках виджета.
 
 // MARK: - Настройки виджета (AppIntents)
 
@@ -61,20 +64,16 @@ enum DetailMetric: String, AppEnum {
     ]
 }
 
-struct SelectCityIntent: WidgetConfigurationIntent {
-    static var title: LocalizedStringResource = "Город"
-    static var description = IntentDescription("Если город не выбран, показывается первый в списке приложения.")
-
-    @Parameter(title: "Город")
-    var city: CityEntity?
-}
-
 struct SelectDetailIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Показатель"
     static var description = IntentDescription("Город и показатель для виджета.")
 
     @Parameter(title: "Город")
     var city: CityEntity?
+
+    /// Работает и без App Group: виджет сам ищет координаты через геокодер Open-Meteo.
+    @Parameter(title: "Название города", description: "Введи название, если списка городов нет или нужного города в нём нет.", default: "")
+    var cityName: String
 
     @Parameter(title: "Показатель", default: .feels)
     var metric: DetailMetric
@@ -100,6 +99,25 @@ enum Loader {
         let all = SharedStore.loadCities()
         if let entity, let city = all.first(where: { $0.id == entity.id }) { return city }
         return all.first ?? SharedStore.loadCity()
+    }
+
+    /// Город из текстового поля настроек: ищем через геокодер и запоминаем в `UserDefaults.standard` виджета.
+    static func resolve(_ entity: CityEntity?, name: String) async -> City {
+        let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty, let found = await lookup(query) { return found }
+        return resolve(entity)
+    }
+
+    private static func lookup(_ name: String) async -> City? {
+        let key = "widget.lookup." + name.lowercased()
+        if let data = UserDefaults.standard.data(forKey: key),
+           let cached = try? JSONDecoder().decode(City.self, from: data) { return cached }
+        var request = URLRequest(url: OpenMeteo.geocodeURL(name))
+        request.timeoutInterval = 15
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let city = (try? JSONDecoder().decode(SearchResponse.self, from: data))?.results?.first else { return nil }
+        if let encoded = try? JSONEncoder().encode(city) { UserDefaults.standard.set(encoded, forKey: key) }
+        return city
     }
 
     static func forecast(for city: City) async -> (forecast: Forecast, fresh: Bool)? {
@@ -143,16 +161,22 @@ enum Loader {
     }
 }
 
-struct Provider: AppIntentTimelineProvider {
+/// Провайдер без AppIntents: не зависит от Bundle ID и переподписи.
+struct StaticProvider: TimelineProvider {
     func placeholder(in context: Context) -> WeatherEntry { Loader.sampleEntry() }
 
-    func snapshot(for configuration: SelectCityIntent, in context: Context) async -> WeatherEntry {
-        if context.isPreview { return Loader.sampleEntry() }
-        return await Loader.timeline(city: Loader.resolve(configuration.city)).entries.first ?? Loader.sampleEntry()
+    func getSnapshot(in context: Context, completion: @escaping (WeatherEntry) -> Void) {
+        if context.isPreview { completion(Loader.sampleEntry()); return }
+        Task {
+            let entry = await Loader.timeline(city: Loader.resolve(nil)).entries.first ?? Loader.sampleEntry()
+            completion(entry)
+        }
     }
 
-    func timeline(for configuration: SelectCityIntent, in context: Context) async -> Timeline<WeatherEntry> {
-        await Loader.timeline(city: Loader.resolve(configuration.city))
+    func getTimeline(in context: Context, completion: @escaping (Timeline<WeatherEntry>) -> Void) {
+        Task {
+            completion(await Loader.timeline(city: Loader.resolve(nil)))
+        }
     }
 }
 
@@ -161,12 +185,14 @@ struct DetailProvider: AppIntentTimelineProvider {
 
     func snapshot(for configuration: SelectDetailIntent, in context: Context) async -> WeatherEntry {
         if context.isPreview { return Loader.sampleEntry(metric: configuration.metric) }
-        return await Loader.timeline(city: Loader.resolve(configuration.city), metric: configuration.metric).entries.first
+        let city = await Loader.resolve(configuration.city, name: configuration.cityName)
+        return await Loader.timeline(city: city, metric: configuration.metric).entries.first
             ?? Loader.sampleEntry(metric: configuration.metric)
     }
 
     func timeline(for configuration: SelectDetailIntent, in context: Context) async -> Timeline<WeatherEntry> {
-        await Loader.timeline(city: Loader.resolve(configuration.city), metric: configuration.metric)
+        let city = await Loader.resolve(configuration.city, name: configuration.cityName)
+        return await Loader.timeline(city: city, metric: configuration.metric)
     }
 }
 
@@ -895,11 +921,11 @@ struct WeatherWidget: Widget {
     let kind = "WeatherWidget"
 
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind, intent: SelectCityIntent.self, provider: Provider()) { entry in
+        StaticConfiguration(kind: kind, provider: StaticProvider()) { entry in
             WeatherWidgetView(entry: entry)
         }
         .configurationDisplayName("Погода")
-        .description("Текущая погода, почасовой и недельный прогноз. Город выбирается в настройках виджета.")
+        .description("Текущая погода, почасовой и недельный прогноз для первого города из приложения.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
                             .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
