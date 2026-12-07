@@ -362,6 +362,7 @@ struct HourlyCard: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
+                        Color.clear.frame(width: columnWidth / 2, height: 1)
                         ForEach(0..<items.count, id: \.self) { k in
                             VStack(spacing: 3) {
                                 Text(items[k].label)
@@ -401,11 +402,11 @@ struct HourlyCard: View {
                             }
                         }
                     }
-                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5))
+                    .chartXScale(domain: -1.0...(Double(items.count) - 0.5))
                     .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: columnWidth * CGFloat(items.count), height: 96)
+                    .frame(width: columnWidth * (CGFloat(items.count) + 0.5), height: 96)
                 }
             }
         }

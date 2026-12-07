@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 struct MonthView: View {
     @EnvironmentObject var monitor: MonitorStore
@@ -54,6 +55,8 @@ struct MonthView: View {
         VStack(spacing: 14) {
             dayCard.appear(0)
             calendarCard.appear(0.08)
+            tempChartCard.appear(0.12)
+            precipChartCard.appear(0.14)
             summaryCard.appear(0.16)
             Text("Норма — среднее за 1991–2020 по реанализу ERA5 для того же числа. Данные: Open-Meteo.com")
                 .font(.system(size: 12))
@@ -75,7 +78,7 @@ struct MonthView: View {
         let stat = rows.flatMap { $0.indices.contains(selectedDay - 1) ? $0[selectedDay - 1] : nil }
         return VStack(alignment: .leading, spacing: 4) {
             Label13(text: "\(city.name) · \(selectedDay) \(genitive[month - 1]) \(year)")
-            Text(stat?.deviation.map { signed($0) + "°" } ?? (monitor.loading ? "…" : "—"))
+            Text(stat?.deviation.map { signed($0) + "°" } ?? stat?.mean.map { signed($0) + "°" } ?? (monitor.loading ? "…" : "—"))
                 .font(.system(size: 56, weight: .heavy))
                 .padding(.top, 6)
                 .contentTransition(.numericText())
@@ -102,7 +105,7 @@ struct MonthView: View {
     }
 
     private func words(_ d: Double?) -> String {
-        guard let d else { return "данных пока нет" }
+        guard let d else { return "нормы для дня нет" }
         if d < -0.05 { return "холоднее нормы дня" }
         if d > 0.05 { return "теплее нормы дня" }
         return "ровно норма"
@@ -210,6 +213,93 @@ struct MonthView: View {
         index = max(index, 1950 * 12)
         year = index / 12
         month = index % 12 + 1
+    }
+
+    // MARK: Графики месяца
+
+    private var tempChartCard: some View {
+        let data: [(d: Int, s: DayStat)] = (rows ?? []).enumerated().map { ($0.offset + 1, $0.element) }
+        let means = data.filter { $0.s.mean != nil }
+        let lo = (data.compactMap { $0.s.min ?? $0.s.mean }.min() ?? 0) - 2
+        let hi = (data.compactMap { $0.s.max ?? $0.s.mean }.max() ?? 1) + 2
+        return VStack(alignment: .leading, spacing: 8) {
+            Label13(text: "Температура за месяц")
+            if means.isEmpty {
+                Text(monitor.loading ? "загрузка…" : "данных пока нет").font(.system(size: 14)).foregroundStyle(p.muted)
+            } else {
+                Chart {
+                    ForEach(data.filter { $0.s.min != nil && $0.s.max != nil }, id: \.d) { e in
+                        AreaMark(x: .value("День", e.d), yStart: .value("Мин", e.s.min!), yEnd: .value("Макс", e.s.max!),
+                                 series: .value("Ряд", "диапазон"))
+                            .foregroundStyle(p.accent.opacity(0.2))
+                            .interpolationMethod(.catmullRom)
+                    }
+                    ForEach(data.filter { $0.s.norm != nil }, id: \.d) { e in
+                        LineMark(x: .value("День", e.d), y: .value("Норма", e.s.norm!), series: .value("Ряд", "норма"))
+                            .foregroundStyle(p.muted)
+                            .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                            .interpolationMethod(.catmullRom)
+                    }
+                    ForEach(means, id: \.d) { e in
+                        LineMark(x: .value("День", e.d), y: .value("Средняя", e.s.mean!), series: .value("Ряд", "средняя"))
+                            .foregroundStyle(p.accent)
+                            .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .interpolationMethod(.catmullRom)
+                    }
+                    RuleMark(x: .value("День", selectedDay))
+                        .foregroundStyle(p.ink.opacity(0.4))
+                }
+                .chartXScale(domain: 1...max(2, length))
+                .chartYScale(domain: lo...max(hi, lo + 1))
+                .chartXAxis { AxisMarks(values: [1, 5, 10, 15, 20, 25, length]) { _ in AxisGridLine(); AxisValueLabel() } }
+                .chartYAxis {
+                    AxisMarks(position: .trailing) { v in
+                        AxisGridLine()
+                        AxisValueLabel { if let x = v.as(Double.self) { Text(deg(x)).foregroundStyle(p.muted) } }
+                    }
+                }
+                .frame(height: 200)
+                Text("Сплошная — средняя за день, пунктир — норма, полоса — от минимума до максимума")
+                    .font(.system(size: 12)).foregroundStyle(p.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .glass()
+    }
+
+    private var precipChartCard: some View {
+        let data: [(d: Int, v: Double)] = (rows ?? []).enumerated().compactMap { i, st in st.precip.map { (i + 1, $0) } }
+        let total = data.reduce(0) { $0 + $1.v }
+        return VStack(alignment: .leading, spacing: 8) {
+            Label13(text: "Осадки за месяц")
+            if data.isEmpty {
+                Text(monitor.loading ? "загрузка…" : "данных пока нет").font(.system(size: 14)).foregroundStyle(p.muted)
+            } else {
+                Chart {
+                    ForEach(data, id: \.d) { e in
+                        BarMark(x: .value("День", e.d), y: .value("мм", e.v), width: 6)
+                            .foregroundStyle(e.d == selectedDay ? p.ink : p.accent)
+                            .cornerRadius(2)
+                    }
+                }
+                .chartXScale(domain: 0...(length + 1))
+                .chartYScale(domain: 0...max(5, (data.map(\.v).max() ?? 0) * 1.15))
+                .chartXAxis { AxisMarks(values: [1, 5, 10, 15, 20, 25, length]) { _ in AxisGridLine(); AxisValueLabel() } }
+                .chartYAxis {
+                    AxisMarks(position: .trailing) { v in
+                        AxisGridLine()
+                        AxisValueLabel { if let x = v.as(Double.self) { Text(num(x, 0)).foregroundStyle(p.muted) } }
+                    }
+                }
+                .frame(height: 160)
+                Text("Всего за месяц: \(num(total)) мм. Столбцы — осадки по дням, мм")
+                    .font(.system(size: 12)).foregroundStyle(p.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .glass()
     }
 
     // MARK: Сводка за месяц

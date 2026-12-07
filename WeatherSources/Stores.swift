@@ -119,25 +119,30 @@ final class MonitorStore: ObservableObject {
         let k = key(city, year, month)
         loading = true
         defer { loading = false }
-        guard let norm = await loadNorm(city) else { return }
+        // Норма необязательна: если её не удалось получить, всё равно показываем температуры.
+        let norm = await loadNorm(city) ?? [:]
 
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let first = cal.date(from: DateComponents(year: year, month: month, day: 1))!
         let length = cal.range(of: .day, in: .month, for: first)!.count
         let comps = cal.dateComponents([.year, .month], from: Date())
-        let isCurrent = comps.year == year && comps.month == month
+        let monthEnd = cal.date(byAdding: .day, value: length - 1, to: first)!
+        // Архив отстаёт на несколько дней, поэтому недавние месяцы берём из прогнозного API
+        // (92 дня назад и 16 дней вперёд) — так в календаре нет пустых дней.
+        let useForecast = monthEnd >= (cal.date(byAdding: .day, value: -85, to: Date()) ?? Date())
+            && first <= (cal.date(byAdding: .day, value: 15, to: Date()) ?? Date())
 
         var rows = Array(repeating: DayStat(), count: length)
         let url: URL?
-        if isCurrent {
+        if useForecast {
             var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
             c.queryItems = [
                 .init(name: "latitude", value: String(city.latitude)),
                 .init(name: "longitude", value: String(city.longitude)),
                 .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum"),
-                .init(name: "past_days", value: "31"),
-                .init(name: "forecast_days", value: "1"),
+                .init(name: "past_days", value: "92"),
+                .init(name: "forecast_days", value: "16"),
                 .init(name: "timezone", value: "auto")
             ]
             url = c.url
@@ -162,7 +167,11 @@ final class MonitorStore: ObservableObject {
             url = c.url
         }
         guard let url, let (data, _) = try? await URLSession.shared.data(from: url),
-              let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else { return }
+              let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else {
+            // Не оставляем «вечную» загрузку: пустой месяц, повторится при следующем открытии.
+            if months[k] == nil { months[k] = rows }
+            return
+        }
 
         let prefix = String(format: "%04d-%02d-", year, month)
         for (i, day) in r.daily.time.enumerated() where day.hasPrefix(prefix) {
