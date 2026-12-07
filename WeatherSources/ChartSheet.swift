@@ -31,6 +31,8 @@ struct ChartSheet: View {
     @State private var atTop = true
     /// Смещение окна за пальцем при свайпе вниз.
     @State private var dragY: CGFloat = 0
+    /// 0 — не определено, 1 — тянем окно вниз, 2 — другой жест (прокрутка, листание дней).
+    @State private var dragMode = 0
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
         self.forecast = forecast
@@ -121,6 +123,7 @@ struct ChartSheet: View {
         .coordinateSpace(name: "sheetScroll")
         .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
         .simultaneousGesture(swipe)
+        .scrollDisabled(dragMode == 1)
         .offset(y: dragY)
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
@@ -179,14 +182,19 @@ struct ChartSheet: View {
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { v in
-                guard !scrubbing, atTop else { return }
                 let dx = v.translation.width, dy = v.translation.height
-                // Окно плавно едет за пальцем вниз; вернули палец — вернулось назад.
-                if dy > 0, dy > abs(dx) { dragY = dy * 0.9 } else if dragY != 0 { dragY = 0 }
+                // Режим выбираем один раз в начале жеста: «тянем окно вниз» или «обычная прокрутка/горизонталь».
+                if dragMode == 0, abs(dx) + abs(dy) > 10 {
+                    dragMode = (atTop && !scrubbing && dy > 0 && dy > abs(dx) * 1.2) ? 1 : 2
+                }
+                guard dragMode == 1 else { return }
+                // Окно едет за пальцем; палец вверх лишь возвращает его назад, не меньше нуля.
+                dragY = max(0, dy - 10) * 0.95
             }
             .onEnded { v in
                 let dx = v.translation.width, dy = v.translation.height
-                let wasDragging = dragY > 0
+                let wasDragging = dragMode == 1
+                dragMode = 0
                 if wasDragging {
                     if dy > 140 || v.predictedEndTranslation.height > 380 {
                         withAnimation(.easeOut(duration: 0.22)) { dragY = 900 }
