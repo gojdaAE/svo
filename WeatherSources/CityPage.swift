@@ -1,129 +1,92 @@
 import SwiftUI
 import Charts
 
+/// Страница города: `tab` 0 — прогноз, 1 — монитор месяца, 2 — монитор года.
+/// Шапку и переключатель рисует ContentView, поэтому страница — только прокручиваемое содержимое.
 struct CityPage: View {
     @EnvironmentObject var store: WeatherStore
-    let city: City
-    var onCities: () -> Void = {}
+    @EnvironmentObject var monitor: MonitorStore
+    @Environment(\.palette) private var p
     @Environment(\.screenInsets) private var insets
-    @Namespace private var pill
-    @AppStorage("theme") private var themeID = "auto"
-    @State private var showSettings = false
+    let city: City
+    let tab: Int
+    var onSelectTab: ((Int) -> Void)? = nil
     @State private var float = false
-    @State private var tab = 0
     @State private var hourlyMetric: Metric = .temp
     @State private var sheet: SheetRequest?
 
     var body: some View {
         let f = store.forecasts[city.id]
-        let palette = Palette.make(theme: themeID, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
 
-        ZStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    header(palette)
-                    switcher(palette)
-                    if tab == 1 {
-                        MonthView(city: city)
-                    } else if let f {
-                        hero(f).appear(0)
-                        HourlyCard(forecast: f, metric: $hourlyMetric).appear(0.08)
-                        daysCard(f).appear(0.16)
-                        extras(f).appear(0.24)
-                        Text("Данные: Open-Meteo.com")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.muted)
-                    } else if let error = store.errors[city.id] {
-                        VStack(spacing: 12) {
-                            Text(error).multilineTextAlignment(.center)
-                            Button("Повторить") { Task { await store.load(city) } }
-                        }
-                        .padding(.top, 120)
-                    } else {
-                        ProgressView().padding(.top, 160)
+        ScrollView {
+            VStack(spacing: 14) {
+                if tab == 1 {
+                    MonthView(city: city)
+                } else if tab == 2 {
+                    YearView(city: city) { y, m in
+                        monitor.requestedMonth[city.id] = MonthTarget(year: y, month: m)
+                        onSelectTab?(1)
                     }
+                } else if let f {
+                    hero(f).appear(0)
+                    HourlyCard(forecast: f, metric: $hourlyMetric).appear(0.08)
+                    daysCard(f).appear(0.16)
+                    extras(f).appear(0.24)
+                    footer(f)
+                } else if let error = store.errors[city.id] {
+                    VStack(spacing: 14) {
+                        Image(systemName: "wifi.slash").font(.system(size: 34, weight: .bold))
+                        Text(error).multilineTextAlignment(.center).font(.system(size: 15))
+                        Button { Task { await store.load(city) } } label: {
+                            Text("Повторить")
+                                .font(.system(size: 15, weight: .heavy))
+                                .padding(.horizontal, 22)
+                                .frame(height: 44)
+                                .background(p.chip, in: Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                    .padding(.top, 100)
+                } else {
+                    ProgressView().padding(.top, 140)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, insets.top + 8)
-                .padding(.bottom, insets.bottom + 24)
             }
-            .refreshable { await store.load(city) }
         }
-        .environment(\.palette, palette)
-        .foregroundStyle(palette.ink)
-        .task { if store.forecasts[city.id] == nil { await store.load(city) } }
-        .sheet(isPresented: $showSettings) {
-            SettingsView().environment(\.palette, palette)
+        // Поля по бокам задаёт сам скролл, а не отступы внутри: тени и анимации появления
+        // карточек больше не обрезаются краем и не «ломаются» у границ.
+        .contentMargins(.horizontal, Layout.side, for: .scrollContent)
+        .scrollClipDisabled()
+        .scrollIndicators(.hidden)
+        .safeAreaPadding(.top, insets.top + Layout.topBar)
+        .safeAreaPadding(.bottom, insets.bottom + (store.cities.count > 1 ? 44 : 20))
+        .refreshable {
+            if tab == 0 {
+                await store.load(city)
+            } else {
+                await monitor.refreshCity(city)
+            }
         }
         .sheet(item: $sheet) { request in
-            if let f {
+            if let f = store.forecasts[city.id] {
                 ChartSheet(forecast: f, air: store.air[city.id] ?? [:], city: city,
                            metric: request.metric, day: request.day)
-                    .environment(\.palette, palette)
+                    .environment(\.palette, p)
             }
         }
     }
 
-    private func switcher(_ palette: Palette) -> some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(Array(["Прогноз", "Месяц"].enumerated()), id: \.offset) { i, name in
-                    Button {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { tab = i }
-                    } label: {
-                        Text(name)
-                            .font(.system(size: 14, weight: .heavy))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background {
-                                if tab == i {
-                                    RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                        .fill(palette.chip)
-                                        .matchedGeometryEffect(id: "pill", in: pill)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(5)
-            .inner(radius: 24)
-        }
-    }
-
-    private func header(_ palette: Palette) -> some View {
-        HStack {
-            Button(action: onCities) {
-                HStack(spacing: 8) {
-                    Text(city.name)
-                        .font(.system(size: 26, weight: .heavy))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(palette.muted)
-                }
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Выбрать город, сейчас \(city.name)")
-            Spacer()
-            Button { showSettings = true } label: {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 18, weight: .bold))
-                    .frame(width: 48, height: 48)
-                    .inner(radius: 24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Оформление")
-        }
+    private func footer(_ f: Forecast) -> some View {
+        let updated = store.loadedAt[city.id].map { " · обновлено " + f.format(Int($0.timeIntervalSince1970), "HH:mm") } ?? ""
+        return Text("Данные: Open-Meteo.com" + updated)
+            .font(.system(size: 12))
+            .foregroundStyle(p.muted)
+            .padding(.top, 4)
     }
 
     // MARK: Главная карточка
 
     private func hero(_ f: Forecast) -> some View {
         let c = f.current
-        let p = Palette.make(theme: themeID, code: c.weather_code, isDay: c.is_day == 1)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Chip(text: capitalized(f.format(c.time, "EEEE, d MMMM")))
@@ -144,7 +107,7 @@ struct CityPage: View {
                             .foregroundStyle(p.muted)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 Spacer()
                 WeatherIcon(code: c.weather_code, day: c.is_day == 1, size: 58)
                     .offset(y: float ? -5 : 5)
@@ -204,35 +167,46 @@ struct CityPage: View {
         .glass()
     }
 
+    /// Горизонтальная карточка дня: день недели и дата, под ними — погода и осадки.
     private func dayRow(_ f: Forecast, _ i: Int) -> some View {
         let code = f.daily.weather_code[i] ?? 3
         let snow = f.daily.snowfall_sum[i] ?? 0
         let rain = f.daily.precipitation_sum[i] ?? 0
         var note = Condition.text(code)
-        if snow > 0.05 { note = code >= 71 && Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
+        if snow > 0.05 { note = Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
         else if rain > 0.05 { note += " · \(num(rain)) мм" }
-        let p = Palette.make(theme: themeID, code: f.current.weather_code, isDay: f.current.is_day == 1)
+        let weekday = i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE"))
         return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
-            HStack(spacing: 14) {
-                WeatherIcon(code: code, day: true, size: 26)
-                    .frame(width: 34)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE")))
-                        .font(.system(size: 15, weight: .heavy))
-                    Text(note).font(.system(size: 12)).foregroundStyle(p.muted)
+            HStack(spacing: 12) {
+                WeatherIcon(code: code, day: true, size: 28)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(weekday).font(.system(size: 15, weight: .heavy))
+                        Text(f.format(f.daily.time[i], "d MMMM"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(p.muted)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(p.muted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                Spacer()
+                Spacer(minLength: 6)
                 Text(deg(f.daily.temperature_2m_max[i])).font(.system(size: 17, weight: .heavy))
                 Text(deg(f.daily.temperature_2m_min[i]))
                     .font(.system(size: 15))
                     .foregroundStyle(p.muted)
-                    .frame(width: 44, alignment: .trailing)
+                    .frame(width: 40, alignment: .trailing)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .inner()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
     // MARK: Ветер, солнце и плитки
@@ -251,13 +225,17 @@ struct CityPage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label13(text: "Ветер")
                     ZStack {
-                        Circle().stroke(style: StrokeStyle(lineWidth: 5, dash: [2, 7.4])).opacity(0.7)
+                        Circle()
+                            .inset(by: 3)
+                            .stroke(style: StrokeStyle(lineWidth: 4, dash: [2, 7.4]))
+                            .opacity(0.7)
                         Image(systemName: "location.north.fill")
-                            .font(.system(size: 28))
+                            .font(.system(size: 26))
                             .rotationEffect(.degrees(c.wind_direction_10m + 180))
                     }
-                    .frame(width: 84, height: 84)
+                    .frame(width: 76, height: 76)
                     .frame(maxWidth: .infinity)
+                    .frame(height: 92)
                     Text("\(num(c.wind_speed_10m, 0)) м/с, \(windName(c.wind_direction_10m))")
                         .font(.system(size: 18, weight: .heavy))
                         .frame(maxWidth: .infinity)
@@ -266,13 +244,22 @@ struct CityPage: View {
                 .frame(maxWidth: .infinity)
                 .glass()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
 
             Button { sheet = SheetRequest(metric: .sun, day: 0) } label: {
+                let dayBase = f.daily.time.first ?? f.current.time
+                let nowHour = min(24, max(0, Double(f.current.time - dayBase) / 3600))
+                let nowElev = f.sunElevation(day: 0, hour: nowHour, latitude: city.latitude, longitude: city.longitude)
                 VStack(alignment: .leading, spacing: 10) {
-                    Label13(text: "Солнце")
-                    SunArc(progress: sunProgress(f))
-                        .frame(height: 84)
+                    HStack {
+                        Label13(text: "Солнце")
+                        Spacer()
+                        Text(deg(nowElev))
+                            .font(.system(size: 13, weight: .heavy))
+                            .foregroundStyle(p.muted)
+                    }
+                    SunArc(forecast: f, city: city)
+                        .frame(height: 92)
                     Text("\(f.format(f.daily.sunrise[0], "HH:mm")) – \(f.format(f.daily.sunset[0], "HH:mm"))")
                         .font(.system(size: 18, weight: .heavy))
                         .frame(maxWidth: .infinity)
@@ -281,7 +268,7 @@ struct CityPage: View {
                 .frame(maxWidth: .infinity)
                 .glass()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
 
             tile("Влажность", .humidity, "\(Int(c.relative_humidity_2m))%", c.relative_humidity_2m / 100,
                  note: c.relative_humidity_2m > 80 ? "сыро" : c.relative_humidity_2m < 30 ? "сухо" : "комфортно")
@@ -294,8 +281,6 @@ struct CityPage: View {
     }
 
     private func tile(_ title: String, _ metric: Metric, _ value: String, _ fraction: Double, note: String) -> some View {
-        let p = Palette.make(theme: themeID, code: store.forecasts[city.id]?.current.weather_code ?? 0,
-                             isDay: (store.forecasts[city.id]?.current.is_day ?? 1) == 1)
         return Button { sheet = SheetRequest(metric: metric, day: 0) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Label13(text: title)
@@ -307,41 +292,78 @@ struct CityPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glass()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 
-    private func sunProgress(_ f: Forecast) -> Double {
-        let rise = Double(f.daily.sunrise[0]), set = Double(f.daily.sunset[0]), now = Double(f.current.time)
-        guard set > rise else { return 0 }
-        return min(1, max(0, (now - rise) / (set - rise)))
-    }
 }
 
 struct SunArc: View {
     @Environment(\.palette) private var p
-    let progress: Double
+    let forecast: Forecast
+    let city: City
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let start = CGPoint(x: 10, y: h - 12)
-            let end = CGPoint(x: w - 10, y: h - 12)
-            let control = CGPoint(x: w / 2, y: -h * 0.7)
-            let t = progress
-            let x = (1 - t) * (1 - t) * start.x + 2 * (1 - t) * t * control.x + t * t * end.x
-            let y = (1 - t) * (1 - t) * start.y + 2 * (1 - t) * t * control.y + t * t * end.y
+            let samples = 48
+            let pts: [(hour: Double, deg: Double)] = (0...samples).map { k in
+                let hr = Double(k) * 24 / Double(samples)
+                return (hr, forecast.sunElevation(day: 0, hour: hr, latitude: city.latitude, longitude: city.longitude))
+            }
+            let lo = min(-15, (pts.map(\.deg).min() ?? -20) - 3)
+            let hi = max(15, (pts.map(\.deg).max() ?? 20) + 3)
+            let span = max(1, hi - lo)
+            let padX: CGFloat = 8
+            let padY: CGFloat = 9
+            let usableW = max(1, w - padX * 2)
+            let usableH = max(1, h - padY * 2)
+
+            let zeroY = padY + usableH * CGFloat(1 - (0 - lo) / span)
+            let dayBase = forecast.daily.time.first ?? forecast.current.time
+            let nowHour = min(24, max(0, Double(forecast.current.time - dayBase) / 3600))
+            let nowDeg = forecast.sunElevation(day: 0, hour: nowHour, latitude: city.latitude, longitude: city.longitude)
+            let sunX = padX + usableW * CGFloat(nowHour / 24)
+            let sunY = padY + usableH * CGFloat(1 - (nowDeg - lo) / span)
+
+            let curve = Path { path in
+                for (i, pt) in pts.enumerated() {
+                    let cx = padX + usableW * CGFloat(pt.hour / 24)
+                    let cy = padY + usableH * CGFloat(1 - (pt.deg - lo) / span)
+                    if i == 0 { path.move(to: CGPoint(x: cx, y: cy)) }
+                    else { path.addLine(to: CGPoint(x: cx, y: cy)) }
+                }
+            }
+
             ZStack {
+                curve
+                    .stroke(p.muted.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [3, 5]))
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: max(0, min(h, zeroY)))
+                            Color.black
+                        }
+                    }
+                curve
+                    .stroke(p.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.black.frame(height: max(0, min(h, zeroY)))
+                            Color.clear
+                        }
+                    }
                 Path { path in
-                    path.move(to: start)
-                    path.addQuadCurve(to: end, control: control)
+                    path.move(to: CGPoint(x: 0, y: zeroY))
+                    path.addLine(to: CGPoint(x: w, y: zeroY))
                 }
-                .stroke(p.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [3, 6]))
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: h - 12))
-                    path.addLine(to: CGPoint(x: w, y: h - 12))
+                .stroke(p.ink.opacity(0.28), lineWidth: 1.5)
+
+                if nowDeg >= 0 {
+                    Circle().fill(p.accent.opacity(0.25)).frame(width: 24, height: 24).position(x: sunX, y: sunY)
+                    Circle().fill(p.accent).frame(width: 14, height: 14).position(x: sunX, y: sunY)
+                } else {
+                    Circle().fill(p.solid).frame(width: 13, height: 13).position(x: sunX, y: sunY)
+                    Circle().strokeBorder(p.accent.opacity(0.85), lineWidth: 3).frame(width: 13, height: 13).position(x: sunX, y: sunY)
                 }
-                .stroke(p.accent, lineWidth: 2)
-                Circle().fill(p.accent).frame(width: 16, height: 16).position(x: x, y: y)
             }
         }
     }
@@ -361,20 +383,22 @@ struct HourlyCard: View {
         let f = forecast
         let start = f.nowIndex
         let count = min(24, f.hourly.time.count - start)
-        let items: [(label: String, text: String, unit: String, level: Double)] = (0..<count).map { k in
+        let items: [(label: String, text: String, unit: String, level: Double, code: Int, day: Bool)] = (0..<count).map { k in
             let i = start + k
             let label = k == 0 ? "сейчас" : f.format(f.hourly.time[i], "HH")
+            let code = f.hourly.weather_code[i] ?? 3
+            let isDay = (f.hourly.is_day[i] ?? 1) == 1
             switch metric {
             case .rain:
                 let snow = f.hourly.snowfall[i] ?? 0
                 let rain = f.hourly.precipitation[i] ?? 0
-                return snow > 0.05 ? (label, num(snow), "см", snow) : (label, num(rain), "мм", rain)
+                return snow > 0.05 ? (label, num(snow), "см", snow, code, isDay) : (label, num(rain), "мм", rain, code, isDay)
             case .wind:
                 let v = f.hourly.wind_speed_10m[i] ?? 0
-                return (label, num(v, 0), "м/с", v)
+                return (label, num(v, 0), "м/с", v, code, isDay)
             default:
                 let v = f.hourly.temperature_2m[i] ?? 0
-                return (label, deg(v), "", v)
+                return (label, deg(v), "", v, code, isDay)
             }
         }
         let levels = items.map(\.level)
@@ -391,7 +415,7 @@ struct HourlyCard: View {
                             .frame(height: 44)
                             .background(metric == m ? p.chip : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -399,7 +423,11 @@ struct HourlyCard: View {
                     HStack(spacing: 0) {
                         ForEach(0..<items.count, id: \.self) { k in
                             VStack(spacing: 3) {
-                                Text(items[k].label).font(.system(size: 12)).foregroundStyle(p.muted)
+                                Text(items[k].label)
+                                    .font(.system(size: 12, weight: k == 0 ? .heavy : .regular))
+                                    .foregroundStyle(k == 0 ? p.ink : p.muted)
+                                WeatherIcon(code: items[k].code, day: items[k].day, size: 20)
+                                    .frame(height: 24)
                                 Text(items[k].text)
                                     .font(.system(size: 16, weight: .heavy))
                                     .lineLimit(1)
@@ -412,33 +440,50 @@ struct HourlyCard: View {
                         }
                     }
                     Chart {
+                        if metric != .rain {
+                            // Крайние точки продолжают линию до границ карточки, чтобы график не обрывался.
+                            ForEach(-1...items.count, id: \.self) { k in
+                                let level = items[min(items.count - 1, max(0, k))].level
+                                let xk = k < 0 ? -0.5 : (k >= items.count ? Double(items.count) - 0.5 : Double(k))
+                                AreaMark(x: .value("k", xk), yStart: .value("b", lo), yEnd: .value("v", level))
+                                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
+                                                                    startPoint: .top, endPoint: .bottom))
+                                    .interpolationMethod(.monotone)
+                                LineMark(x: .value("k", xk), y: .value("v", level))
+                                    .foregroundStyle(p.accent)
+                                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                                    .interpolationMethod(.monotone)
+                            }
+                        }
                         ForEach(0..<items.count, id: \.self) { k in
                             if metric == .rain {
-                                BarMark(x: .value("k", Double(k)), y: .value("v", items[k].level), width: 10)
+                                RectangleMark(xStart: .value("k", Double(k) - 0.09), xEnd: .value("k", Double(k) + 0.09),
+                                              yStart: .value("b", 0.0), yEnd: .value("v", items[k].level))
                                     .foregroundStyle(p.accent)
                                     .cornerRadius(3)
                             } else {
-                                AreaMark(x: .value("k", Double(k)), yStart: .value("b", lo), yEnd: .value("v", items[k].level))
-                                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
-                                                                    startPoint: .top, endPoint: .bottom))
-                                    .interpolationMethod(.catmullRom)
-                                LineMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
-                                    .foregroundStyle(p.accent)
-                                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
-                                    .interpolationMethod(.catmullRom)
                                 PointMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
                                     .symbolSize(50)
                                     .foregroundStyle(p.accent)
                             }
                         }
                     }
-                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5))
-                    .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
+                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5), range: .plotDimension(padding: 0))
+                    .chartYScale(domain: (metric == .rain ? 0.0 : lo)...hi, range: .plotDimension(padding: 6))
+                    .chartXAxis {
+                        AxisMarks(values: Array(0..<items.count).map(Double.init)) { _ in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        }
+                    }
+                    .chartYAxis {
+                        AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        }
+                    }
                     .frame(width: columnWidth * CGFloat(items.count), height: 96)
                 }
             }
+            .contentMargins(0, for: .scrollContent)
         }
         .padding(14)
         .glass()

@@ -1,59 +1,221 @@
 import SwiftUI
+import WidgetKit
+
+/// Одна страница пейджера: город и вкладка (0 — прогноз, 1 — месяц, 2 — год).
+/// Все страницы лежат в одной горизонтальной ленте, поэтому свайп листает
+/// «Прогноз → Месяц → Год → следующий город» без вложенных жестов.
+struct PageID: Hashable {
+    let city: Int
+    let tab: Int
+}
 
 struct ContentView: View {
     @EnvironmentObject var store: WeatherStore
-    @State private var selectedID: Int?
-    @State private var showCities = false
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var themeID = "auto"
+    @State private var page: PageID?
+    @State private var showCities = false
+    @State private var showSettings = false
+    @Namespace private var pill
+
+    private var pages: [PageID] {
+        store.cities.flatMap { [PageID(city: $0.id, tab: 0), PageID(city: $0.id, tab: 1), PageID(city: $0.id, tab: 2)] }
+    }
+
+    private var current: PageID {
+        if let page, pages.contains(page) { return page }
+        return pages[0]
+    }
+
+    private var city: City {
+        store.cities.first { $0.id == current.city } ?? store.cities[0]
+    }
+
+    private var palette: Palette {
+        let f = store.forecasts[city.id]
+        return Palette.make(theme: themeID, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
+    }
 
     var body: some View {
+        let pal = palette
+        let f = store.forecasts[city.id]
+
         GeometryReader { geo in
-            let current = store.cities.first { $0.id == selectedID } ?? store.cities[0]
-            let f = store.forecasts[current.id]
-            let code = f?.current.weather_code ?? 0
-            let day = (f?.current.is_day ?? 1) == 1
             ZStack {
-                SkyBackground(palette: Palette.make(theme: themeID, code: code, isDay: day), code: code, isDay: day)
+                SkyBackground(palette: pal, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 0) {
-                        ForEach(store.cities) { city in
-                            CityPage(city: city, onCities: { showCities = true })
+                        ForEach(pages, id: \.self) { pg in
+                            if let c = store.cities.first(where: { $0.id == pg.city }) {
+                                CityPage(city: c, tab: pg.tab) { targetTab in
+                                    withAnimation(.smooth(duration: 0.45)) { page = PageID(city: c.id, tab: targetTab) }
+                                }
                                 .containerRelativeFrame(.horizontal)
-                                .id(city.id)
+                                .id(pg)
+                            }
                         }
                     }
                     .scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $selectedID)
+                .scrollPosition(id: $page)
                 .ignoresSafeArea()
 
-                if store.cities.count > 1 {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 7) {
-                            ForEach(store.cities) { city in
-                                Circle()
-                                    .fill(Color.primary.opacity(city.id == current.id ? 0.7 : 0.25))
-                                    .frame(width: city.id == current.id ? 8 : 6, height: city.id == current.id ? 8 : 6)
+                // Шапка и точки сами добавляют отступ на вырез/«чёлку» (safeAreaInsets),
+                // поэтому сами игнорируют безопасную зону — иначе отступ считается дважды
+                // и шапка уезжает вниз на контент.
+                topBar(pal, top: geo.safeAreaInsets.top)
+                    .ignoresSafeArea()
+                dots(pal, bottom: geo.safeAreaInsets.bottom)
+                    .ignoresSafeArea()
+            }
+            .environment(\.palette, pal)
+            .environment(\.screenInsets, geo.safeAreaInsets)
+            .foregroundStyle(pal.ink)
+            .preferredColorScheme(pal.isDark ? .dark : .light)
+        }
+        .onAppear { if page == nil { page = pages.first } }
+        .task(id: city.id) { await store.refreshIfStale(city) }
+        .task(id: store.cities) {
+            // Виджет: список городов для выбора, первый город по умолчанию и та же тема.
+            SharedStore.saveCities(store.cities)
+            if let first = store.cities.first { SharedStore.saveCity(first) }
+            SharedStore.saveTheme(themeID)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        .onChange(of: themeID) { _, new in
+            SharedStore.saveTheme(new)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.refreshIfStale(city) } }
+        }
+        .onChange(of: store.cities) { _, _ in
+            if let p = page, !pages.contains(p) { page = pages.first }
+        }
+        .sheet(isPresented: $showCities) {
+            CitiesView(selected: Binding(get: { city.id }, set: { id in
+                withAnimation(.smooth) { page = PageID(city: id, tab: current.tab) }
+            }))
+            .environment(\.palette, pal)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView().environment(\.palette, pal)
+        }
+    }
+
+    // MARK: Плавающая шапка
+
+    private func topBar(_ palette: Palette, top: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                header(palette)
+                switcher(palette)
+            }
+            .padding(.horizontal, Layout.side)
+            .padding(.top, top + 8)
+            .padding(.bottom, 20)
+            .background {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: 0.72),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func header(_ palette: Palette) -> some View {
+        HStack {
+            Button { showCities = true } label: {
+                HStack(spacing: 8) {
+                    Text(city.name)
+                        .font(.system(size: 26, weight: .heavy))
+                        .lineLimit(1)
+                        .id(city.id)
+                        .transition(.opacity)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(palette.muted)
+                }
+                .padding(.vertical, 6)
+                .padding(.leading, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Выбрать город, сейчас \(city.name)")
+            Spacer()
+            Button { showSettings = true } label: {
+                Image(systemName: "paintpalette")
+                    .font(.system(size: 18, weight: .bold))
+                    .frame(width: 48, height: 48)
+                    .inner(radius: 24)
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Оформление")
+        }
+        .animation(.smooth(duration: 0.3), value: city.id)
+    }
+
+    private func switcher(_ palette: Palette) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(["Прогноз", "Месяц", "Год"].enumerated()), id: \.offset) { i, name in
+                Button {
+                    withAnimation(.smooth(duration: 0.45)) { page = PageID(city: city.id, tab: i) }
+                } label: {
+                    Text(name)
+                        .font(.system(size: 14, weight: .heavy))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background {
+                            if current.tab == i {
+                                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                    .fill(palette.chip)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
                             }
                         }
-                        .animation(.smooth, value: current.id)
-                        .padding(.bottom, max(geo.safeAreaInsets.bottom, 8))
-                    }
-                    .allowsHitTesting(false)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
-            .environment(\.screenInsets, geo.safeAreaInsets)
         }
-        .onAppear { if selectedID == nil { selectedID = store.cities.first?.id } }
-        .sheet(isPresented: $showCities) {
-            CitiesView(selected: Binding(get: { selectedID ?? 0 }, set: { id in
-                withAnimation(.smooth) { selectedID = id }
-            }))
+        .padding(5)
+        .inner(radius: 24)
+        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: current.tab)
+        .sensoryFeedback(.selection, trigger: current)
+    }
+
+    // MARK: Точки городов
+
+    @ViewBuilder
+    private func dots(_ palette: Palette, bottom: CGFloat) -> some View {
+        if store.cities.count > 1 {
+            VStack {
+                Spacer()
+                HStack(spacing: 7) {
+                    ForEach(store.cities) { c in
+                        Capsule()
+                            .fill(palette.ink.opacity(c.id == city.id ? 0.75 : 0.25))
+                            .frame(width: c.id == city.id ? 18 : 6, height: 6)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .animation(.smooth, value: city.id)
+                .padding(.bottom, max(bottom, 8))
+            }
+            .allowsHitTesting(false)
         }
     }
 }
+
+// MARK: - Города
 
 struct CitiesView: View {
     @EnvironmentObject var store: WeatherStore
@@ -66,14 +228,28 @@ struct CitiesView: View {
         NavigationStack {
             List {
                 if query.isEmpty {
-                    ForEach(store.cities) { city in
+                    ForEach(Array(store.cities.enumerated()), id: \.element.id) { index, city in
                         Button { open(city) } label: {
-                            VStack(alignment: .leading) {
-                                Text(city.name).font(.headline)
+                            HStack(spacing: 12) {
+                                if let f = store.forecasts[city.id] {
+                                    WeatherIcon(code: f.current.weather_code, day: f.current.is_day == 1, size: 26)
+                                        .frame(width: 34)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(city.name).font(.headline)
+                                    if index == 0 {
+                                        Text("в виджете").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
                                 if let t = store.forecasts[city.id]?.current.temperature_2m {
-                                    Text(deg(t)).font(.subheadline).foregroundStyle(.secondary)
+                                    Text(deg(t)).font(.title3.weight(.semibold))
+                                }
+                                if city.id == selected {
+                                    Image(systemName: "checkmark").foregroundStyle(.tint)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
                     }
                     .onDelete { offsets in
@@ -108,6 +284,7 @@ struct CitiesView: View {
                 results = await store.search(query)
             }
         }
+        .presentationDetents([.medium, .large])
     }
 
     private func open(_ city: City) {
@@ -116,61 +293,90 @@ struct CitiesView: View {
     }
 }
 
+// MARK: - Оформление
+
 struct SettingsView: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var themeID = "auto"
 
-    private func swatch(_ id: String) -> some View {
-        let pal = Palette.make(theme: id == "auto" ? "lilac" : id, code: 0, isDay: true)
-        return Circle()
-            .fill(id == "auto"
-                  ? AnyShapeStyle(AngularGradient(colors: [Palette.lilac.accent, Palette.mint.accent, Palette.peach.accent, Palette.dark.bg[0], Palette.lilac.accent], center: .center))
-                  : AnyShapeStyle(LinearGradient(colors: pal.bg, startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .frame(width: 34, height: 34)
-            .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
-    }
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Оформление").font(.system(size: 22, weight: .heavy))
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .frame(width: 44, height: 44)
-                        .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Закрыть")
-            }
-            ForEach(Palette.themes) { theme in
-                Button {
-                    withAnimation(.smooth) { themeID = theme.id }
-                } label: {
-                    HStack(spacing: 14) {
-                        swatch(theme.id)
-                        Text(theme.name).font(.system(size: 17, weight: .bold))
-                        Spacer()
-                        if themeID == theme.id {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 22))
-                                .foregroundStyle(p.accent)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Оформление").font(.system(size: 22, weight: .heavy))
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: 44, height: 44)
+                            .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(themeID == theme.id ? p.chip : p.inner, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Закрыть")
                 }
-                .buttonStyle(.plain)
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(Palette.themes) { theme in card(theme) }
+                }
             }
-            Spacer()
+            .padding(18)
         }
-        .padding(18)
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .presentationCornerRadius(34)
+        .sensoryFeedback(.selection, trigger: themeID)
+    }
+
+    private func card(_ theme: ThemeOption) -> some View {
+        let pal = Palette.table[theme.id] ?? .lilac
+        let on = themeID == theme.id
+        let fill: AnyShapeStyle = theme.id == "auto"
+            ? AnyShapeStyle(AngularGradient(colors: [Palette.lilac.accent, Palette.mint.accent, Palette.peach.accent,
+                                                     Palette.sky.accent, Palette.dark.bg[0], Palette.lilac.accent],
+                                            center: .center))
+            : AnyShapeStyle(LinearGradient(colors: pal.bg, startPoint: .topLeading, endPoint: .bottomTrailing))
+
+        return Button {
+            withAnimation(.smooth) { themeID = theme.id }
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(fill)
+                    .frame(height: 76)
+                    .overlay(alignment: .bottomLeading) {
+                        if theme.id != "auto" {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(pal.card)
+                                .frame(width: 58, height: 32)
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(pal.accent).frame(width: 30, height: 6).padding(.leading, 10)
+                                }
+                                .padding(8)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if on {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 22))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.3), radius: 3)
+                                .padding(8)
+                        }
+                    }
+                Text(theme.name)
+                    .font(.system(size: 14, weight: .bold))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+            }
+            .padding(8)
+            .background(on ? p.chip : p.inner, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(on ? p.accent : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(PressStyle())
     }
 }
