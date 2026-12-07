@@ -34,6 +34,7 @@ final class WeatherStore: ObservableObject {
         do {
             let (data, _) = try await URLSession.shared.data(from: OpenMeteo.forecastURL(city))
             forecasts[city.id] = try JSONDecoder().decode(Forecast.self, from: data)
+            SharedStore.saveForecast(data, city: city)  // кэш для виджета
             loadedAt[city.id] = Date()
             errors[city.id] = nil
         } catch {

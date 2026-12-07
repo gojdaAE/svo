@@ -104,6 +104,26 @@ struct Palette {
     static let amoled = Palette.night([0x000000, 0x000000], card: 0x1A1A1E, chip: 0x2A2A30, ink: 0xFFFFFF,
                                       muted: 0xA0A0AA, accent: 0x7DE3C0, solid: 0x000000)
 
+    // MARK: Градиентные (3–4 цвета)
+
+    static let cotton = Palette.light([0xFFDEE9, 0xE0C3FC, 0xB5FFFC], card: 0xFFF1F8, chip: 0xEBD3F7, ink: 0x2F1C4A,
+                                      muted: 0x5A4378, accent: 0x7B4BD8, shadow: 0x4A2A88, solid: 0xFBF5FF)
+
+    static let tropic = Palette.light([0xA8EDEA, 0xFFF6B7, 0xFFB38A], card: 0xFFFBEA, chip: 0xFBE6A8, ink: 0x3A2A08,
+                                      muted: 0x66501E, accent: 0xD0561C, shadow: 0x8A4A0A, solid: 0xFFFCF0)
+
+    static let cherry = Palette.light([0xFBD3E9, 0xF7A8C8, 0xE9739B], card: 0xFFE8F1, chip: 0xF8C4DA, ink: 0x4A1230,
+                                      muted: 0x75334F, accent: 0xC2185B, shadow: 0x7A1840, solid: 0xFFF0F6)
+
+    static let aurora = Palette.night([0x0F2027, 0x203A43, 0x2C7A6E], card: 0x1B3B42, chip: 0x2A5A5E, ink: 0xEAF8F5,
+                                      muted: 0xA6D8D0, accent: 0x5CF2B8, solid: 0x10262B)
+
+    static let twilight = Palette.night([0x141E30, 0x41295A, 0xB44A8C, 0xF08A6A], card: 0x3A2A5C, chip: 0x57407F,
+                                        ink: 0xFFF1F6, muted: 0xE3B8D6, accent: 0xFFA27A, solid: 0x2A1E46)
+
+    static let midnight = Palette.night([0x141E30, 0x243B55], card: 0x22344F, chip: 0x34507A, ink: 0xEEF4FF,
+                                        muted: 0xA9BEDD, accent: 0x7FB5FF, solid: 0x16233A)
+
     // MARK: Список
 
     static let themes: [ThemeOption] = [
@@ -114,13 +134,17 @@ struct Palette {
         ThemeOption(id: "sunset", name: "Закат"),
         ThemeOption(id: "dark", name: "Тёмная"), ThemeOption(id: "forest", name: "Хвойная"),
         ThemeOption(id: "ocean", name: "Океан"), ThemeOption(id: "berry", name: "Ягодная"),
-        ThemeOption(id: "graphite", name: "Графит"), ThemeOption(id: "amoled", name: "AMOLED")
+        ThemeOption(id: "graphite", name: "Графит"), ThemeOption(id: "amoled", name: "AMOLED"),
+        ThemeOption(id: "cotton", name: "Сладкая вата"), ThemeOption(id: "tropic", name: "Тропики"),
+        ThemeOption(id: "cherry", name: "Сакура"), ThemeOption(id: "aurora", name: "Северное сияние"),
+        ThemeOption(id: "twilight", name: "Сумерки"), ThemeOption(id: "midnight", name: "Полночь")
     ]
 
     static let table: [String: Palette] = [
         "lilac": .lilac, "mint": .mint, "peach": .peach, "sky": .sky, "rose": .rose, "lemon": .lemon,
         "sunset": .sunset, "dark": .dark, "forest": .forest, "ocean": .ocean, "berry": .berry,
-        "graphite": .graphite, "amoled": .amoled
+        "graphite": .graphite, "amoled": .amoled, "cotton": .cotton, "tropic": .tropic,
+        "cherry": .cherry, "aurora": .aurora, "twilight": .twilight, "midnight": .midnight
     ]
 
     static func make(theme: String = "auto", code: Int, isDay: Bool) -> Palette {

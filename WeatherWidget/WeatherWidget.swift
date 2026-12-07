@@ -103,12 +103,19 @@ enum Loader {
     }
 
     static func forecast(for city: City) async -> (forecast: Forecast, fresh: Bool)? {
-        if let (data, _) = try? await URLSession.shared.data(from: OpenMeteo.forecastURL(city)),
-           let f = try? JSONDecoder().decode(Forecast.self, from: data) {
-            SharedStore.saveForecast(data, city: city)
-            return (f, true)
+        // Две попытки: в расширении первый запрос после «пробуждения» часто обрывается.
+        for attempt in 0..<2 {
+            var request = URLRequest(url: OpenMeteo.forecastURL(city))
+            request.timeoutInterval = 15
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+               let f = try? JSONDecoder().decode(Forecast.self, from: data) {
+                SharedStore.saveForecast(data, city: city)
+                return (f, true)
+            }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
         }
-        // Нет сети: последний удачный ответ.
+        // Нет сети: последний удачный ответ (его сохраняет и приложение, и сам виджет).
         if let cached = SharedStore.cachedForecast(city: city) { return (cached, false) }
         return nil
     }
@@ -117,7 +124,7 @@ enum Loader {
         let now = Date()
         guard let result = await forecast(for: city) else {
             let empty = WeatherEntry(date: now, city: city, forecast: nil, live: false, metric: metric)
-            return Timeline(entries: [empty], policy: .after(now.addingTimeInterval(15 * 60)))
+            return Timeline(entries: [empty], policy: .after(now.addingTimeInterval(5 * 60)))
         }
         // Первая запись — «сейчас», дальше по одной на каждый ближайший час:
         // температура и значок в виджете меняются и без новой загрузки.

@@ -147,7 +147,7 @@ struct ChartSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.legend)
-                Text("Свайп по экрану — другой день. Нажмите на график или удерживайте и ведите пальцем — значения по часам.")
+                Text("Свайп по экрану — другой день, вправо от левого края — закрыть. Нажмите на график или удерживайте и ведите пальцем — значения по часам.")
             }
             .font(.system(size: 13))
             .foregroundStyle(p.muted)
@@ -165,6 +165,8 @@ struct ChartSheet: View {
                 guard !scrubbing else { return }
                 let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
+                // Свайп вправо от левого края (или на первом дне) сворачивает окно.
+                if dx > 0, v.startLocation.x < 44 || day == 0 { dismiss(); return }
                 step(dx < 0 ? 1 : -1)
             }
     }
