@@ -7,6 +7,11 @@ struct SheetRequest: Identifiable {
     let day: Int
 }
 
+private struct ScrollTopKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 struct ChartSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
@@ -22,6 +27,8 @@ struct ChartSheet: View {
     @State private var slide: Edge = .trailing
     /// Идёт «прощупывание» графика: в этот момент свайп дней отключён.
     @State private var scrubbing = false
+    /// Контент прокручен до самого верха (иначе свайп вниз — это обычная прокрутка).
+    @State private var atTop = true
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
         self.forecast = forecast
@@ -44,6 +51,10 @@ struct ChartSheet: View {
         let hour = selected.map { min(23, max(0, Int($0.rounded()))) } ?? defaultHour
 
         ScrollView {
+            GeometryReader { g in
+                Color.clear.preference(key: ScrollTopKey.self, value: g.frame(in: .named("sheetScroll")).minY)
+            }
+            .frame(height: 0)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("\(metric.title), \(dayTitle(day))")
@@ -102,10 +113,12 @@ struct ChartSheet: View {
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .simultaneousGesture(swipe)
             }
             .padding(16)
         }
+        .coordinateSpace(name: "sheetScroll")
+        .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
+        .simultaneousGesture(swipe)
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
@@ -164,6 +177,8 @@ struct ChartSheet: View {
             .onEnded { v in
                 guard !scrubbing else { return }
                 let dx = v.translation.width, dy = v.translation.height
+                // Свайп вниз закрывает окно с любого места (раньше срабатывал только за верхний край).
+                if dy > 90, dy > abs(dx) * 1.5, atTop { dismiss(); return }
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
                 // Свайп вправо от левого края (или на первом дне) сворачивает окно.
                 if dx > 0, v.startLocation.x < 44 || day == 0 { dismiss(); return }
@@ -196,28 +211,34 @@ struct ChartSheet: View {
                         .cornerRadius(3)
                 } else {
                     AreaMark(x: .value("Час", pt.x), yStart: .value("Низ", s.lo), yEnd: .value("Значение", pt.y))
-                        .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.35), p.accent.opacity(0.02)],
+                        .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.45), p.accent.opacity(0.0)],
                                                         startPoint: .top, endPoint: .bottom))
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                     LineMark(x: .value("Час", pt.x), y: .value("Значение", pt.y), series: .value("Ряд", "основной"))
                         .foregroundStyle(p.accent)
                         .lineStyle(StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                 }
             }
             ForEach(s.second) { pt in
                 LineMark(x: .value("Час", pt.x), y: .value("Значение", pt.y), series: .value("Ряд", "второй"))
                     .foregroundStyle(p.muted)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, dash: [5, 5]))
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
             }
             RuleMark(x: .value("Час", Double(hour)))
-                .foregroundStyle(p.ink.opacity(0.5))
-                .lineStyle(StrokeStyle(lineWidth: 1.5))
+                .foregroundStyle(p.ink.opacity(0.35))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
             if let point = s.main.first(where: { Int($0.x) == hour }) {
                 PointMark(x: .value("Час", point.x), y: .value("Значение", point.y))
-                    .symbolSize(130)
-                    .foregroundStyle(p.ink)
+                    .symbolSize(420)
+                    .foregroundStyle(p.accent.opacity(0.25))
+                PointMark(x: .value("Час", point.x), y: .value("Значение", point.y))
+                    .symbolSize(120)
+                    .foregroundStyle(p.accent)
+                PointMark(x: .value("Час", point.x), y: .value("Значение", point.y))
+                    .symbolSize(36)
+                    .foregroundStyle(p.solid)
             }
         }
         .chartOverlay { proxy in
@@ -249,11 +270,11 @@ struct ChartSheet: View {
                     )
             }
         }
-        .chartXScale(domain: 0.0...23.0)
+        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 8))
         .chartYScale(domain: s.lo...s.hi)
         .chartXAxis {
             AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 23.0]) { value in
-                AxisGridLine().foregroundStyle(p.muted.opacity(0.25))
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
                 AxisValueLabel {
                     if let h = value.as(Double.self) {
                         Text(String(format: "%02d", Int(h))).foregroundStyle(p.muted)
@@ -262,8 +283,8 @@ struct ChartSheet: View {
             }
         }
         .chartYAxis {
-            AxisMarks(position: .trailing) { value in
-                AxisGridLine().foregroundStyle(p.muted.opacity(0.25))
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
                         Text(s.format(v)).foregroundStyle(p.muted)
