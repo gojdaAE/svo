@@ -29,6 +29,8 @@ struct ChartSheet: View {
     @State private var scrubbing = false
     /// Контент прокручен до самого верха (иначе свайп вниз — это обычная прокрутка).
     @State private var atTop = true
+    /// Смещение окна за пальцем при свайпе вниз.
+    @State private var dragY: CGFloat = 0
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
         self.forecast = forecast
@@ -119,12 +121,14 @@ struct ChartSheet: View {
         .coordinateSpace(name: "sheetScroll")
         .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
         .simultaneousGesture(swipe)
+        .offset(y: dragY)
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
         .sensoryFeedback(.selection, trigger: day)
         .animation(.smooth(duration: 0.35), value: metric)
         .presentationDetents([.large])
+        .presentationBackground(p.solid)
         .presentationCornerRadius(34)
     }
 
@@ -173,12 +177,29 @@ struct ChartSheet: View {
     // MARK: Жесты
 
     private var swipe: some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onEnded { v in
-                guard !scrubbing else { return }
+        DragGesture(minimumDistance: 12)
+            .onChanged { v in
+                guard !scrubbing, atTop else { return }
                 let dx = v.translation.width, dy = v.translation.height
-                // Свайп вниз закрывает окно с любого места (раньше срабатывал только за верхний край).
-                if dy > 90, dy > abs(dx) * 1.5, atTop { dismiss(); return }
+                // Окно плавно едет за пальцем вниз; вернули палец — вернулось назад.
+                if dy > 0, dy > abs(dx) { dragY = dy * 0.9 } else if dragY != 0 { dragY = 0 }
+            }
+            .onEnded { v in
+                let dx = v.translation.width, dy = v.translation.height
+                let wasDragging = dragY > 0
+                if wasDragging {
+                    if dy > 140 || v.predictedEndTranslation.height > 380 {
+                        withAnimation(.easeOut(duration: 0.22)) { dragY = 900 }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(180))
+                            dismiss()
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
+                    }
+                    return
+                }
+                guard !scrubbing else { return }
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
                 // Свайп вправо от левого края (или на первом дне) сворачивает окно.
                 if dx > 0, v.startLocation.x < 44 || day == 0 { dismiss(); return }
@@ -247,7 +268,7 @@ struct ChartSheet: View {
                     .fill(Color.clear)
                     .contentShape(Rectangle())
                     // Быстрый свайп проходит мимо и листает дни, а удержание включает «прощупывание».
-                    .gesture(
+                    .simultaneousGesture(
                         LongPressGesture(minimumDuration: 0.18)
                             .sequenced(before: DragGesture(minimumDistance: 0))
                             .onChanged { value in
