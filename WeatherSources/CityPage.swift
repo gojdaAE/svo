@@ -362,7 +362,6 @@ struct HourlyCard: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        Color.clear.frame(width: columnWidth / 2, height: 1)
                         ForEach(0..<items.count, id: \.self) { k in
                             VStack(spacing: 3) {
                                 Text(items[k].label)
@@ -386,11 +385,12 @@ struct HourlyCard: View {
                             // Крайние точки продолжают линию до границ карточки, чтобы график не обрывался.
                             ForEach(-1...items.count, id: \.self) { k in
                                 let level = items[min(items.count - 1, max(0, k))].level
-                                AreaMark(x: .value("k", Double(k)), yStart: .value("b", lo), yEnd: .value("v", level))
+                                let xk = k < 0 ? -0.5 : (k >= items.count ? Double(items.count) - 0.5 : Double(k))
+                                AreaMark(x: .value("k", xk), yStart: .value("b", lo), yEnd: .value("v", level))
                                     .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
                                                                     startPoint: .top, endPoint: .bottom))
                                     .interpolationMethod(.monotone)
-                                LineMark(x: .value("k", Double(k)), y: .value("v", level))
+                                LineMark(x: .value("k", xk), y: .value("v", level))
                                     .foregroundStyle(p.accent)
                                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
                                     .interpolationMethod(.monotone)
@@ -408,11 +408,19 @@ struct HourlyCard: View {
                             }
                         }
                     }
-                    .chartXScale(domain: -1.0...Double(items.count))
+                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5))
                     .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
-                    .chartXAxis(.hidden)
-                    .chartYAxis(.hidden)
-                    .frame(width: columnWidth * (CGFloat(items.count) + 1), height: 96)
+                    .chartXAxis {
+                        AxisMarks(values: Array(0..<items.count).map(Double.init)) { _ in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        }
+                    }
+                    .chartYAxis {
+                        AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        }
+                    }
+                    .frame(width: columnWidth * CGFloat(items.count), height: 96)
                 }
             }
         }

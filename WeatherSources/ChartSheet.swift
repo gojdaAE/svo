@@ -12,6 +12,29 @@ private struct ScrollTopKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// Закрытие «натяжением»: потянули вниз от самого верха и отпустили — окно закрывается.
+/// Работает на нативной прокрутке, поэтому не конфликтует с графиком и листанием (iOS 18+).
+private struct PullToDismiss: ViewModifier {
+    let action: () -> Void
+    @State private var pulled: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { g in
+                    max(0, -(g.contentOffset.y + g.contentInsets.top))
+                } action: { _, new in
+                    pulled = new
+                }
+                .onScrollPhaseChange { old, new in
+                    if old == .interacting, new != .interacting, pulled > 80 { action() }
+                }
+        } else {
+            content
+        }
+    }
+}
+
 struct ChartSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
@@ -29,10 +52,6 @@ struct ChartSheet: View {
     @State private var scrubbing = false
     /// Контент прокручен до самого верха (иначе свайп вниз — это обычная прокрутка).
     @State private var atTop = true
-    /// Смещение окна за пальцем при свайпе вниз.
-    @State private var dragY: CGFloat = 0
-    /// 0 — не определено, 1 — тянем окно вниз, 2 — другой жест (прокрутка, листание дней).
-    @State private var dragMode = 0
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
         self.forecast = forecast
@@ -117,21 +136,20 @@ struct ChartSheet: View {
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
+                .simultaneousGesture(swipe)
             }
             .padding(16)
         }
         .coordinateSpace(name: "sheetScroll")
         .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
-        .simultaneousGesture(swipe)
-        .scrollDisabled(dragMode == 1)
-        .offset(y: dragY)
+        .scrollBounceBehavior(.always)
+        .modifier(PullToDismiss { dismiss() })
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
         .sensoryFeedback(.selection, trigger: day)
         .animation(.smooth(duration: 0.35), value: metric)
         .presentationDetents([.large])
-        .presentationBackground(p.solid)
         .presentationCornerRadius(34)
     }
 
@@ -179,37 +197,14 @@ struct ChartSheet: View {
 
     // MARK: Жесты
 
+    /// Листание дней и закрытие свайпом вправо. Вертикаль целиком отдана прокрутке: окно закрывается
+    /// натяжением вниз (см. PullToDismiss) или системным жестом.
     private var swipe: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { v in
-                let dx = v.translation.width, dy = v.translation.height
-                // Режим выбираем один раз в начале жеста: «тянем окно вниз» или «обычная прокрутка/горизонталь».
-                if dragMode == 0, abs(dx) + abs(dy) > 10 {
-                    dragMode = (atTop && !scrubbing && dy > 0 && dy > abs(dx) * 1.2) ? 1 : 2
-                }
-                guard dragMode == 1 else { return }
-                // Окно едет за пальцем; палец вверх лишь возвращает его назад, не меньше нуля.
-                dragY = max(0, dy - 10) * 0.95
-            }
+        DragGesture(minimumDistance: 24)
             .onEnded { v in
-                let dx = v.translation.width, dy = v.translation.height
-                let wasDragging = dragMode == 1
-                dragMode = 0
-                if wasDragging {
-                    if dy > 140 || v.predictedEndTranslation.height > 380 {
-                        withAnimation(.easeOut(duration: 0.22)) { dragY = 900 }
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(180))
-                            dismiss()
-                        }
-                    } else {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
-                    }
-                    return
-                }
                 guard !scrubbing else { return }
+                let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
-                // Свайп вправо от левого края (или на первом дне) сворачивает окно.
                 if dx > 0, v.startLocation.x < 44 || day == 0 { dismiss(); return }
                 step(dx < 0 ? 1 : -1)
             }
