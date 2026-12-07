@@ -188,11 +188,24 @@ struct MonthView: View {
                 navButton("chevron.right", label: "Следующий месяц", action: { shift(1) }, enabled: canMove(1))
                 navButton("chevron.right.2", label: "Следующий год", action: { shift(12) }, enabled: canMove(12))
             }
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(weekdays, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(p.muted) }
-                ForEach(0..<offset, id: \.self) { _ in Color.clear.frame(height: 1) }
-                ForEach(1...length, id: \.self) { d in cell(d) }
+            HStack(spacing: 4) {
+                ForEach(weekdays, id: \.self) { w in
+                    Text(w)
+                        .font(.system(size: 11))
+                        .foregroundStyle(p.muted)
+                        .frame(maxWidth: .infinity)
+                }
             }
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(Array((-offset)..<length), id: \.self) { idx in
+                    if idx < 0 {
+                        Color.clear.frame(height: 48)
+                    } else {
+                        cell(idx + 1)
+                    }
+                }
+            }
+            .id("\(year)-\(month)")
             HStack(alignment: .center) {
                 Text("В клетке отклонение от нормы: синий холоднее, оранжевый теплее. Повторное нажатие — график дня")
                     .font(.system(size: 12))

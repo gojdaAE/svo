@@ -182,7 +182,7 @@ final class MonitorStore: ObservableObject {
         cal.timeZone = TimeZone(identifier: "UTC")!
         let curYear = cal.component(.year, from: Date())
 
-        if !force, let loaded = loadedYearsAt[yk] {
+        if !force, let loaded = loadedYearsAt[yk], months[key(city, year, 1)] != nil {
             let ttl: TimeInterval = (year >= curYear) ? 600 : 86400
             if Date().timeIntervalSince(loaded) < ttl, norms[city.id] != nil { return }
         }
@@ -250,6 +250,13 @@ final class MonitorStore: ObservableObject {
             let (arch, fore) = await (archiveResp, forecastResp)
 
             var map: [String: DayStat] = [:]
+            if let prev = years[yk], prev.count == 12 {
+                for m in 1...12 {
+                    for (i, st) in prev[m - 1].enumerated() where st.hasData {
+                        map[String(format: "%04d-%02d-%02d", year, m, i + 1)] = st
+                    }
+                }
+            }
             let yearPrefix = String(format: "%04d-", year)
 
             func apply(_ resp: DailyResponse?, preferExisting: Bool) {
@@ -299,8 +306,9 @@ final class MonitorStore: ObservableObject {
             }
             years[yk] = allMonths
 
-            let succeeded = (needArchive && arch != nil) || (needForecast && fore != nil) || (!needArchive && !needForecast)
-            if succeeded {
+            let archiveOK = !needArchive || arch != nil
+            let forecastOK = !needForecast || fore != nil
+            if archiveOK && forecastOK {
                 loadedYearsAt[yk] = Date()
             }
         }
@@ -363,9 +371,22 @@ final class MonitorStore: ObservableObject {
         return result
     }
 
+    nonisolated private static func getData(_ url: URL?) async -> Data? {
+        guard let url else { return nil }
+        for attempt in 0..<2 {
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 15
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true {
+                return data
+            }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
+        }
+        return nil
+    }
+
     nonisolated private static func fetchDaily(_ url: URL?) async -> DailyResponse? {
-        guard let url, let (data, resp) = try? await URLSession.shared.data(from: url),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { return nil }
+        guard let data = await getData(url) else { return nil }
         return try? JSONDecoder().decode(DailyResponse.self, from: data)
     }
 
@@ -380,8 +401,7 @@ final class MonitorStore: ObservableObject {
             .init(name: "timezone", value: "auto"),
             .init(name: "timeformat", value: "unixtime")
         ]
-        guard let url = c.url, let (data, resp) = try? await URLSession.shared.data(from: url),
-              (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+        guard let data = await getData(c.url),
               let r = try? JSONDecoder().decode(HourlyDayResponse.self, from: data) else { return nil }
         let count = min(24, r.hourly.time.count)
         let temp: [Pt] = (0..<count).compactMap { k in
@@ -418,7 +438,7 @@ final class MonitorStore: ObservableObject {
                 .init(name: "daily", value: "temperature_2m_mean"),
                 .init(name: "timezone", value: "auto")
             ]
-            guard let (data, _) = try? await URLSession.shared.data(from: c.url!),
+            guard let data = await Self.getData(c.url),
                   let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else { return nil }
             var sums: [String: (Double, Int)] = [:]
             for (i, day) in r.daily.time.enumerated() {
