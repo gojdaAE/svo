@@ -115,6 +115,11 @@ struct ArchiveDayTarget: Identifiable, Equatable, Hashable {
     var id: String { "\(year)-\(month)-\(day)" }
 }
 
+struct CityNorms: Codable {
+    let temp: [String: Double]
+    let monthPrecip: [Int: Double]
+}
+
 private struct DailyResponse: Decodable {
     let daily: Daily
     struct Daily: Decodable {
@@ -152,10 +157,10 @@ final class MonitorStore: ObservableObject {
 
     var loading: Bool { !loadingKeys.isEmpty }
 
-    private var norms: [Int: [String: Double]] = [:]
+    private var norms: [Int: CityNorms] = [:]
     private var loadedYearsAt: [String: Date] = [:]
     private var yearTasks: [String: Task<Void, Never>] = [:]
-    private var normTasks: [Int: Task<[String: Double]?, Never>] = [:]
+    private var normTasks: [Int: Task<CityNorms?, Never>] = [:]
 
     func key(_ city: City, _ year: Int, _ month: Int) -> String { "\(city.id)-\(year)-\(month)" }
     func yearKey(_ city: City, _ year: Int) -> String { "\(city.id)-\(year)" }
@@ -168,7 +173,16 @@ final class MonitorStore: ObservableObject {
     }
 
     func normValue(city: City, month: Int, day: Int) -> Double? {
-        norms[city.id]?[String(format: "%02d-%02d", month, day)]
+        norms[city.id]?.temp[String(format: "%02d-%02d", month, day)]
+    }
+
+    func precipNorm(city: City, month: Int) -> Double? {
+        norms[city.id]?.monthPrecip[month]
+    }
+
+    func yearPrecipNorm(city: City) -> Double? {
+        guard let mp = norms[city.id]?.monthPrecip, !mp.isEmpty else { return nil }
+        return mp.values.reduce(0, +)
     }
 
     func load(city: City, year: Int, month: Int, force: Bool = false) async {
@@ -199,7 +213,7 @@ final class MonitorStore: ObservableObject {
                 yearTasks[yk] = nil
             }
 
-            let norm = await loadNorm(city) ?? [:]
+            let norm = (await loadNorm(city))?.temp ?? [:]
             let f = DateFormatter()
             f.dateFormat = "yyyy-MM-dd"
             f.timeZone = TimeZone(identifier: "UTC")
@@ -333,7 +347,7 @@ final class MonitorStore: ObservableObject {
         let dk = dayKey(city, year, month, day)
         if let cached = dayHours[dk] { return cached }
 
-        let normMap = await loadNorm(city)
+        let normMap = (await loadNorm(city))?.temp
         let dayNorm = normMap?[String(format: "%02d-%02d", month, day)]
         let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
 
@@ -416,18 +430,19 @@ final class MonitorStore: ObservableObject {
         return (temp, feels)
     }
 
-    private func loadNorm(_ city: City) async -> [String: Double]? {
+    private func loadNorm(_ city: City) async -> CityNorms? {
         if let n = norms[city.id] { return n }
-        let cacheKey = "norm-\(city.id)"
+        let cacheKey = "norm2-\(city.id)"
         if let data = UserDefaults.standard.data(forKey: cacheKey),
-           let n = try? JSONDecoder().decode([String: Double].self, from: data), !n.isEmpty {
+           let n = try? JSONDecoder().decode(CityNorms.self, from: data),
+           !n.temp.isEmpty, !n.monthPrecip.isEmpty {
             norms[city.id] = n
             return n
         }
         if let inflight = normTasks[city.id] {
             return await inflight.value
         }
-        let task = Task<[String: Double]?, Never> { @MainActor in
+        let task = Task<CityNorms?, Never> { @MainActor in
             defer { normTasks[city.id] = nil }
             var c = URLComponents(string: "https://archive-api.open-meteo.com/v1/archive")!
             c.queryItems = [
@@ -435,20 +450,35 @@ final class MonitorStore: ObservableObject {
                 .init(name: "longitude", value: String(city.longitude)),
                 .init(name: "start_date", value: "1991-01-01"),
                 .init(name: "end_date", value: "2020-12-31"),
-                .init(name: "daily", value: "temperature_2m_mean"),
+                .init(name: "daily", value: "temperature_2m_mean,precipitation_sum"),
                 .init(name: "timezone", value: "auto")
             ]
             guard let data = await Self.getData(c.url),
                   let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else { return nil }
-            var sums: [String: (Double, Int)] = [:]
+            var tempSums: [String: (Double, Int)] = [:]
+            var ymPrecip: [String: Double] = [:]
             for (i, day) in r.daily.time.enumerated() {
-                guard let v = optAt(r.daily.temperature_2m_mean, i) else { continue }
-                let k = String(day.dropFirst(5))
-                let old = sums[k] ?? (0, 0)
-                sums[k] = (old.0 + v, old.1 + 1)
+                if let v = optAt(r.daily.temperature_2m_mean, i) {
+                    let md = String(day.dropFirst(5))
+                    let old = tempSums[md] ?? (0, 0)
+                    tempSums[md] = (old.0 + v, old.1 + 1)
+                }
+                if let p = optAt(r.daily.precipitation_sum, i) {
+                    let ym = String(day.prefix(7))
+                    ymPrecip[ym, default: 0] += p
+                }
             }
-            guard !sums.isEmpty else { return nil }
-            let result = sums.mapValues { $0.0 / Double($0.1) }
+            guard !tempSums.isEmpty else { return nil }
+            let tempResult = tempSums.mapValues { $0.0 / Double($0.1) }
+            var mSums: [Int: (Double, Int)] = [:]
+            for (ym, total) in ymPrecip {
+                if let m = Int(ym.suffix(2)), (1...12).contains(m) {
+                    let old = mSums[m] ?? (0, 0)
+                    mSums[m] = (old.0 + total, old.1 + 1)
+                }
+            }
+            let precipResult = mSums.mapValues { $0.0 / Double($0.1) }
+            let result = CityNorms(temp: tempResult, monthPrecip: precipResult)
             norms[city.id] = result
             UserDefaults.standard.set(try? JSONEncoder().encode(result), forKey: cacheKey)
             return result

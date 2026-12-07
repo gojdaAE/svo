@@ -1,6 +1,12 @@
 import SwiftUI
 import Charts
 
+private struct MonthDayEntry: Identifiable {
+    let id: Int
+    var x: Double { Double(id) }
+    let stat: DayStat
+}
+
 struct MonthView: View {
     @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
@@ -10,6 +16,7 @@ struct MonthView: View {
     @State private var month: Int
     @State private var day: Int?
     @State private var daySheet: ArchiveDayTarget?
+    @State private var chartFlags = TouchFlags()
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -72,7 +79,6 @@ struct MonthView: View {
                 .foregroundStyle(p.muted)
                 .multilineTextAlignment(.center)
         }
-        .animation(.smooth, value: selectedDay)
         .animation(.smooth, value: month)
         .sensoryFeedback(.selection, trigger: selectedDay)
         .onAppear { consumeRequestedMonth() }
@@ -259,7 +265,7 @@ struct MonthView: View {
             if selectedDay == d, (stat?.hasData == true || canHaveHourly(d)) {
                 daySheet = ArchiveDayTarget(year: year, month: month, day: d)
             } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { day = d }
+                withAnimation(.snappy(duration: 0.22)) { day = d }
             }
         } label: {
             VStack(spacing: 0) {
@@ -295,54 +301,143 @@ struct MonthView: View {
     // MARK: Графики месяца
 
     private var tempChartCard: some View {
-        let data: [(d: Int, s: DayStat)] = (rows ?? []).enumerated().map { ($0.offset + 1, $0.element) }
-        let means = data.filter { $0.s.mean != nil }
-        let lo = (data.compactMap { $0.s.min ?? $0.s.mean }.min() ?? 0) - 2
-        let hi = (data.compactMap { $0.s.max ?? $0.s.mean }.max() ?? 1) + 2
-        return VStack(alignment: .leading, spacing: 8) {
+        let entries: [MonthDayEntry] = (rows ?? []).enumerated().map { MonthDayEntry(id: $0.offset + 1, stat: $0.element) }
+        let rangeEntries = entries.filter { $0.stat.min != nil && $0.stat.max != nil }
+        let normEntries = entries.filter { $0.stat.norm != nil }
+        let meanEntries = entries.filter { $0.stat.mean != nil }
+        let lo = (entries.compactMap { $0.stat.min ?? $0.stat.mean }.min() ?? 0) - 2
+        let hi = (entries.compactMap { $0.stat.max ?? $0.stat.mean }.max() ?? 1) + 2
+        let curStat = rows.flatMap { $0.indices.contains(selectedDay - 1) ? $0[selectedDay - 1] : nil }
+        let canOpenChart = (curStat?.hasData == true) || canHaveHourly(selectedDay)
+        let xTicks = [1, 5, 10, 15, 20, 25, length].map(Double.init)
+
+        return VStack(alignment: .leading, spacing: 10) {
             Label13(text: "Температура за месяц")
-            if means.isEmpty {
+            if meanEntries.isEmpty {
                 Text(isLoading ? "загрузка…" : "данных пока нет").font(.system(size: 14)).foregroundStyle(p.muted)
             } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        Text("\(selectedDay) \(genitive[month - 1])")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(p.muted)
+                        Spacer()
+                        if canOpenChart {
+                            Button {
+                                daySheet = ArchiveDayTarget(year: year, month: month, day: selectedDay)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("по часам")
+                                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                }
+                                .font(.system(size: 12, weight: .bold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(p.chip, in: Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(curStat?.mean.map { signed($0) + "°" } ?? "—")
+                            .font(.system(size: 38, weight: .heavy))
+                            .contentTransition(.numericText())
+                            .animation(.snappy(duration: 0.18), value: selectedDay)
+                        if let norm = curStat?.norm {
+                            let devText = curStat?.deviation.map { " (\(signed($0))°)" } ?? ""
+                            Text("норма \(signed(norm))°\(devText)")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(p.muted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if curStat?.min != nil || curStat?.max != nil {
+                        HStack(spacing: 8) {
+                            if let loVal = curStat?.min { Chip(text: "мин \(signed(loVal))°") }
+                            if let hiVal = curStat?.max { Chip(text: "макс \(signed(hiVal))°") }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+
                 Chart {
-                    ForEach(data.filter { $0.s.min != nil && $0.s.max != nil }, id: \.d) { e in
-                        AreaMark(x: .value("День", e.d), yStart: .value("Мин", e.s.min!), yEnd: .value("Макс", e.s.max!),
+                    ForEach(rangeEntries) { e in
+                        AreaMark(x: .value("День", e.x), yStart: .value("Мин", e.stat.min!), yEnd: .value("Макс", e.stat.max!),
                                  series: .value("Ряд", "диапазон"))
                             .foregroundStyle(p.accent.opacity(0.2))
                             .interpolationMethod(.catmullRom)
                     }
-                    ForEach(data.filter { $0.s.norm != nil }, id: \.d) { e in
-                        LineMark(x: .value("День", e.d), y: .value("Норма", e.s.norm!), series: .value("Ряд", "норма"))
+                    ForEach(normEntries) { e in
+                        LineMark(x: .value("День", e.x), y: .value("Норма", e.stat.norm!), series: .value("Ряд", "норма"))
                             .foregroundStyle(p.muted)
                             .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 4]))
                             .interpolationMethod(.catmullRom)
                     }
-                    ForEach(means, id: \.d) { e in
-                        LineMark(x: .value("День", e.d), y: .value("Средняя", e.s.mean!), series: .value("Ряд", "средняя"))
+                    ForEach(meanEntries) { e in
+                        LineMark(x: .value("День", e.x), y: .value("Средняя", e.stat.mean!), series: .value("Ряд", "средняя"))
                             .foregroundStyle(p.accent)
                             .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
                             .interpolationMethod(.catmullRom)
                     }
-                    RuleMark(x: .value("День", selectedDay))
-                        .foregroundStyle(p.ink.opacity(0.4))
+                    RuleMark(x: .value("День", Double(selectedDay)))
+                        .foregroundStyle(p.ink.opacity(0.35))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    if let meanVal = curStat?.mean {
+                        PointMark(x: .value("День", Double(selectedDay)), y: .value("Средняя", meanVal))
+                            .symbolSize(360)
+                            .foregroundStyle(p.accent.opacity(0.25))
+                        PointMark(x: .value("День", Double(selectedDay)), y: .value("Средняя", meanVal))
+                            .symbolSize(110)
+                            .foregroundStyle(p.accent)
+                        PointMark(x: .value("День", Double(selectedDay)), y: .value("Средняя", meanVal))
+                            .symbolSize(32)
+                            .foregroundStyle(p.solid)
+                    }
                 }
-                .chartXScale(domain: 1...max(2, length))
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        ChartTouchLayer(flags: chartFlags) { pt in
+                            if let d = dayAt(pt.x, proxy, geo) { day = d }
+                        } onScrub: { pt in
+                            if let pt, let d = dayAt(pt.x, proxy, geo) { day = d }
+                        }
+                    }
+                }
+                .chartXScale(domain: 1.0...Double(max(2, length)), range: .plotDimension(padding: 6))
                 .chartYScale(domain: lo...max(hi, lo + 1))
-                .chartXAxis { AxisMarks(values: [1, 5, 10, 15, 20, 25, length]) { _ in AxisGridLine(); AxisValueLabel() } }
+                .chartXAxis {
+                    AxisMarks(values: xTicks) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        AxisValueLabel {
+                            if let d = v.as(Double.self) {
+                                Text("\(Int(d))").foregroundStyle(p.muted)
+                            }
+                        }
+                    }
+                }
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
-                        AxisGridLine()
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
                         AxisValueLabel { if let x = v.as(Double.self) { Text(deg(x)).foregroundStyle(p.muted) } }
                     }
                 }
-                .frame(height: 200)
-                Text("Сплошная — средняя за день, пунктир — норма, полоса — от минимума до максимума")
+                .frame(height: 210)
+                Text("Нажмите или удерживайте и ведите пальцем по графику — значения по дням. Сплошная — средняя, пунктир — норма, полоса — мин/макс")
                     .font(.system(size: 12)).foregroundStyle(p.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .glass()
+    }
+
+    private func dayAt(_ x: CGFloat, _ proxy: ChartProxy, _ geo: GeometryProxy) -> Int? {
+        guard let frame = proxy.plotFrame else { return nil }
+        let origin = geo[frame].origin.x
+        guard let val = proxy.value(atX: x - origin, as: Double.self) else { return nil }
+        return min(length, max(1, Int(val.rounded())))
     }
 
     private var precipChartCard: some View {
@@ -383,35 +478,60 @@ struct MonthView: View {
 
     private var summaryCard: some View {
         let data = (rows ?? []).filter { $0.mean != nil }
-        let devs = data.compactMap(\.deviation)
         let means = data.compactMap(\.mean)
-        let norms = data.compactMap(\.norm)
-        return VStack(alignment: .leading, spacing: 4) {
+        let norms = (rows ?? []).compactMap(\.norm)
+        let lows = data.compactMap { $0.min ?? $0.mean }
+        let highs = data.compactMap { $0.max ?? $0.mean }
+        let rain = data.compactMap(\.precip).reduce(0, +)
+        let pNorm = monitor.precipNorm(city: city, month: month)
+
+        return VStack(alignment: .leading, spacing: 10) {
             Label13(text: "За месяц")
             if means.isEmpty {
-                Text("данных пока нет").font(.system(size: 15, weight: .heavy)).padding(.top, 4)
+                Text("данных пока нет").font(.system(size: 15, weight: .heavy))
             } else {
-                if !devs.isEmpty {
-                    let avgDev = devs.reduce(0, +) / Double(devs.count)
-                    Text("\(signed(avgDev))° к норме")
-                        .font(.system(size: 18, weight: .heavy))
-                        .padding(.top, 4)
-                }
                 let avgMean = means.reduce(0, +) / Double(means.count)
-                let normText = norms.isEmpty ? "—" : "\(signed(norms.reduce(0, +) / Double(norms.count)))°"
-                Text("средняя \(signed(avgMean))° · норма \(normText) · дней с данными: \(data.count)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(p.muted)
-                let lows = data.compactMap(\.min), highs = data.compactMap(\.max)
-                let rain = data.compactMap(\.precip).reduce(0, +)
-                Text("мин \(signed(lows.min() ?? avgMean))° · макс \(signed(highs.max() ?? avgMean))° · осадки \(num(rain)) мм")
-                    .font(.system(size: 13))
-                    .foregroundStyle(p.muted)
+                let avgNorm: Double? = norms.isEmpty ? nil : norms.reduce(0, +) / Double(norms.count)
+                let minVal = lows.min() ?? avgMean
+                let maxVal = highs.max() ?? avgMean
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+                    HStack(spacing: 8) {
+                        summaryMetric("факт", signed(avgMean) + "°")
+                        summaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
+                        summaryMetric("мин", signed(minVal) + "°")
+                        summaryMetric("макс", signed(maxVal) + "°")
+                    }
+                }
+                .padding(14)
+                .inner(radius: 22)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+                    HStack(spacing: 8) {
+                        summaryMetric("факт", "\(num(rain)) мм")
+                        summaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
+                    }
+                }
+                .padding(14)
+                .inner(radius: 22)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .glass()
+    }
+
+    private func summaryMetric(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value)
+                .font(.system(size: 17, weight: .heavy))
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -419,6 +539,7 @@ struct MonthView: View {
 
 private struct YearDayEntry: Identifiable {
     let id: Int
+    var x: Double { Double(id) }
     let month: Int
     let day: Int
     let stat: DayStat
@@ -454,7 +575,9 @@ struct YearView: View {
 
     @State private var year: Int
     @State private var selectedMonth: Int
+    @State private var selectedDayOfYear: Int?
     @State private var daySheet: ArchiveDayTarget?
+    @State private var yearChartFlags = TouchFlags()
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -544,6 +667,23 @@ struct YearView: View {
                             daysWithData: valid.count)
     }
 
+    private var activeYearDayIndex: Int {
+        if let d = selectedDayOfYear { return min(max(1, d), max(1, yearLength)) }
+        let starts = monthStarts
+        let base = starts[selectedMonth - 1]
+        if isCurrentYear && selectedMonth == now.month {
+            let curDay = Calendar.current.component(.day, from: Date())
+            return min(yearLength, base + max(0, curDay - 1))
+        }
+        return base
+    }
+
+    private func canHaveHourly(month: Int, day: Int) -> Bool {
+        guard let target = Self.calendar.date(from: DateComponents(year: year, month: month, day: day)) else { return false }
+        let maxDate = Self.calendar.date(byAdding: .day, value: 15, to: Self.calendar.startOfDay(for: Date()))!
+        return target <= maxDate
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             monthCard.appear(0)
@@ -556,9 +696,10 @@ struct YearView: View {
                 .foregroundStyle(p.muted)
                 .multilineTextAlignment(.center)
         }
-        .animation(.smooth, value: selectedMonth)
         .animation(.smooth, value: year)
         .sensoryFeedback(.selection, trigger: selectedMonth)
+        .sensoryFeedback(.selection, trigger: selectedDayOfYear)
+        .onChange(of: year) { _, _ in selectedDayOfYear = nil }
         .task(id: "\(city.id)-\(year)") {
             await monitor.loadYear(city: city, year: year)
         }
@@ -702,6 +843,7 @@ struct YearView: View {
                         withAnimation(.smooth) {
                             year = now.year
                             selectedMonth = now.month
+                            selectedDayOfYear = nil
                         }
                     } label: {
                         Chip(text: "Сегодня")
@@ -750,7 +892,8 @@ struct YearView: View {
             if selectedMonth == m, canOpen, let openMonth {
                 openMonth(year, m)
             } else {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { selectedMonth = m }
+                selectedDayOfYear = nil
+                withAnimation(.snappy(duration: 0.22)) { selectedMonth = m }
             }
         } label: {
             VStack(spacing: 2) {
@@ -796,42 +939,116 @@ struct YearView: View {
         let lo = (entries.compactMap { $0.stat.min ?? $0.stat.mean ?? $0.stat.norm }.min() ?? -10) - 2
         let hi = max((entries.compactMap { $0.stat.max ?? $0.stat.mean ?? $0.stat.norm }.max() ?? 10) + 2, lo + 2)
         let starts = monthStarts
-        let selStart = starts[selectedMonth - 1]
-        let selEnd = selectedMonth < 12 ? starts[selectedMonth] - 1 : yearLength
+        let selStart = Double(starts[selectedMonth - 1])
+        let selEnd = Double(selectedMonth < 12 ? starts[selectedMonth] - 1 : yearLength)
+        let activeIdx = activeYearDayIndex
+        let activeEntry = entries.indices.contains(activeIdx - 1) ? entries[activeIdx - 1] : nil
+        let canOpenActive = activeEntry.map { $0.stat.hasData || canHaveHourly(month: $0.month, day: $0.day) } ?? false
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Label13(text: "Температура за год")
             if meanEntries.isEmpty {
                 Text(isLoading ? "загрузка…" : "данных пока нет").font(.system(size: 14)).foregroundStyle(p.muted)
             } else {
+                if let e = activeEntry {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center) {
+                            Text("\(e.day) \(shortGen[e.month - 1]) \(String(year))")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(p.muted)
+                            Spacer()
+                            if canOpenActive {
+                                Button {
+                                    daySheet = ArchiveDayTarget(year: year, month: e.month, day: e.day)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("по часам")
+                                        Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                                    }
+                                    .font(.system(size: 12, weight: .bold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(p.chip, in: Capsule())
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(e.stat.mean.map { signed($0) + "°" } ?? "—")
+                                .font(.system(size: 38, weight: .heavy))
+                                .contentTransition(.numericText())
+                                .animation(.snappy(duration: 0.18), value: activeIdx)
+                            if let norm = e.stat.norm {
+                                let devText = e.stat.deviation.map { " (\(signed($0))°)" } ?? ""
+                                Text("норма \(signed(norm))°\(devText)")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(p.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        if e.stat.min != nil || e.stat.max != nil {
+                            HStack(spacing: 8) {
+                                if let loVal = e.stat.min { Chip(text: "мин \(signed(loVal))°") }
+                                if let hiVal = e.stat.max { Chip(text: "макс \(signed(hiVal))°") }
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+                }
+
                 Chart {
                     RectangleMark(xStart: .value("От", selStart), xEnd: .value("До", selEnd),
                                   yStart: .value("Низ", lo), yEnd: .value("Верх", hi))
                         .foregroundStyle(p.ink.opacity(0.07))
 
                     ForEach(rangeEntries) { e in
-                        AreaMark(x: .value("День", e.id), yStart: .value("Мин", e.stat.min!), yEnd: .value("Макс", e.stat.max!),
+                        AreaMark(x: .value("День", e.x), yStart: .value("Мин", e.stat.min!), yEnd: .value("Макс", e.stat.max!),
                                  series: .value("Ряд", "диапазон"))
                             .foregroundStyle(p.accent.opacity(0.22))
                     }
                     ForEach(normEntries) { e in
-                        LineMark(x: .value("День", e.id), y: .value("Норма", e.stat.norm!), series: .value("Ряд", "норма"))
+                        LineMark(x: .value("День", e.x), y: .value("Норма", e.stat.norm!), series: .value("Ряд", "норма"))
                             .foregroundStyle(p.muted)
                             .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 4]))
                     }
                     ForEach(meanEntries) { e in
-                        LineMark(x: .value("День", e.id), y: .value("Средняя", e.stat.mean!), series: .value("Ряд", "средняя"))
+                        LineMark(x: .value("День", e.x), y: .value("Средняя", e.stat.mean!), series: .value("Ряд", "средняя"))
                             .foregroundStyle(p.accent)
                             .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round))
                     }
+                    RuleMark(x: .value("День", Double(activeIdx)))
+                        .foregroundStyle(p.ink.opacity(0.35))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    if let meanVal = activeEntry?.stat.mean {
+                        PointMark(x: .value("День", Double(activeIdx)), y: .value("Средняя", meanVal))
+                            .symbolSize(340)
+                            .foregroundStyle(p.accent.opacity(0.25))
+                        PointMark(x: .value("День", Double(activeIdx)), y: .value("Средняя", meanVal))
+                            .symbolSize(100)
+                            .foregroundStyle(p.accent)
+                        PointMark(x: .value("День", Double(activeIdx)), y: .value("Средняя", meanVal))
+                            .symbolSize(30)
+                            .foregroundStyle(p.solid)
+                    }
                 }
-                .chartXScale(domain: 1...max(2, yearLength))
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        ChartTouchLayer(flags: yearChartFlags) { pt in
+                            selectYearDay(at: pt.x, proxy, geo, starts: starts)
+                        } onScrub: { pt in
+                            if let pt { selectYearDay(at: pt.x, proxy, geo, starts: starts) }
+                        }
+                    }
+                }
+                .chartXScale(domain: 1.0...Double(max(2, yearLength)), range: .plotDimension(padding: 4))
                 .chartYScale(domain: lo...hi)
                 .chartXAxis {
-                    AxisMarks(values: starts) { v in
-                        AxisGridLine()
+                    AxisMarks(values: starts.map(Double.init)) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
                         AxisValueLabel {
-                            if let d = v.as(Int.self), let idx = starts.firstIndex(of: d) {
+                            if let d = v.as(Double.self), let idx = starts.firstIndex(of: Int(d.rounded())) {
                                 Text(monthLetters[idx]).font(.system(size: 10)).foregroundStyle(p.muted)
                             }
                         }
@@ -839,31 +1056,29 @@ struct YearView: View {
                 }
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
-                        AxisGridLine()
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
                         AxisValueLabel { if let x = v.as(Double.self) { Text(deg(x)).foregroundStyle(p.muted) } }
                     }
                 }
-                .chartOverlay { proxy in
-                    GeometryReader { geo in
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { pt in
-                                guard let frame = proxy.plotFrame else { return }
-                                let x = pt.x - geo[frame].origin.x
-                                guard let dayVal = proxy.value(atX: x, as: Int.self) else { return }
-                                if let mIdx = starts.lastIndex(where: { $0 <= max(1, dayVal) }) {
-                                    selectedMonth = mIdx + 1
-                                }
-                            }
-                    }
-                }
                 .frame(height: 210)
-                Text("Сплошная — средняя за день, пунктир — норма 1991–2020, полоса — суточный разброс")
+                Text("Нажмите или удерживайте и ведите пальцем по графику — значения по дням. Сплошная — средняя, пунктир — норма, полоса — мин/макс")
                     .font(.system(size: 12)).foregroundStyle(p.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .glass()
+    }
+
+    private func selectYearDay(at x: CGFloat, _ proxy: ChartProxy, _ geo: GeometryProxy, starts: [Int]) {
+        guard let frame = proxy.plotFrame else { return }
+        let origin = geo[frame].origin.x
+        guard let val = proxy.value(atX: x - origin, as: Double.self) else { return }
+        let dayIdx = min(yearLength, max(1, Int(val.rounded())))
+        selectedDayOfYear = dayIdx
+        if let mIdx = starts.lastIndex(where: { $0 <= dayIdx }) {
+            selectedMonth = mIdx + 1
+        }
     }
 
     private var precipChartCard: some View {
@@ -911,6 +1126,7 @@ struct YearView: View {
                                 let x = pt.x - geo[frame].origin.x
                                 guard let mVal = proxy.value(atX: x, as: Double.self) else { return }
                                 let m = min(12, max(1, Int(mVal.rounded())))
+                                selectedDayOfYear = nil
                                 selectedMonth = m
                             }
                     }
@@ -929,63 +1145,81 @@ struct YearView: View {
 
     private var summaryCard: some View {
         let entries = yearEntries.filter { $0.stat.mean != nil }
-        let devs = entries.compactMap { $0.stat.deviation }
         let means = entries.compactMap { $0.stat.mean }
-        let norms = entries.compactMap { $0.stat.norm }
+        let norms = yearEntries.compactMap { $0.stat.norm }
         let coldest = entries.min { ($0.stat.min ?? $0.stat.mean ?? 0) < ($1.stat.min ?? $1.stat.mean ?? 0) }
         let hottest = entries.max { ($0.stat.max ?? $0.stat.mean ?? 0) < ($1.stat.max ?? $1.stat.mean ?? 0) }
+        let pNorm = monitor.yearPrecipNorm(city: city)
 
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 10) {
             Label13(text: "За год")
             if means.isEmpty {
-                Text("данных пока нет").font(.system(size: 15, weight: .heavy)).padding(.top, 4)
+                Text("данных пока нет").font(.system(size: 15, weight: .heavy))
             } else {
-                if !devs.isEmpty {
-                    let avgDev = devs.reduce(0, +) / Double(devs.count)
-                    Text("\(signed(avgDev))° к норме")
-                        .font(.system(size: 18, weight: .heavy))
-                        .padding(.top, 4)
-                }
                 let avgMean = means.reduce(0, +) / Double(means.count)
-                let normText = norms.isEmpty ? "—" : "\(signed(norms.reduce(0, +) / Double(norms.count)))°"
-                Text("средняя \(signed(avgMean))° · норма \(normText) · дней с данными: \(entries.count)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(p.muted)
-
+                let avgNorm: Double? = norms.isEmpty ? nil : norms.reduce(0, +) / Double(norms.count)
                 let lowVal = coldest.flatMap { $0.stat.min ?? $0.stat.mean } ?? avgMean
                 let highVal = hottest.flatMap { $0.stat.max ?? $0.stat.mean } ?? avgMean
                 let rain = entries.compactMap { $0.stat.precip }.reduce(0, +)
-                Text("мин \(signed(lowVal))° · макс \(signed(highVal))° · осадки \(num(rain)) мм")
-                    .font(.system(size: 13))
-                    .foregroundStyle(p.muted)
 
-                if coldest != nil || hottest != nil {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            if let c = coldest, let v = c.stat.min ?? c.stat.mean {
-                                Button {
-                                    daySheet = ArchiveDayTarget(year: year, month: c.month, day: c.day)
-                                } label: {
-                                    Chip(text: "мин \(signed(v))° · \(c.day) \(shortGen[c.month - 1])")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+                    HStack(spacing: 8) {
+                        yearSummaryMetric("факт", signed(avgMean) + "°")
+                        yearSummaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
+                        yearSummaryMetric("мин", signed(lowVal) + "°")
+                        yearSummaryMetric("макс", signed(highVal) + "°")
+                    }
+                    if coldest != nil || hottest != nil {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                if let c = coldest, let v = c.stat.min ?? c.stat.mean {
+                                    Button {
+                                        daySheet = ArchiveDayTarget(year: year, month: c.month, day: c.day)
+                                    } label: {
+                                        Chip(text: "мин \(signed(v))° · \(c.day) \(shortGen[c.month - 1])")
+                                    }
+                                    .buttonStyle(PressStyle())
                                 }
-                                .buttonStyle(PressStyle())
-                            }
-                            if let h = hottest, let v = h.stat.max ?? h.stat.mean {
-                                Button {
-                                    daySheet = ArchiveDayTarget(year: year, month: h.month, day: h.day)
-                                } label: {
-                                    Chip(text: "макс \(signed(v))° · \(h.day) \(shortGen[h.month - 1])")
+                                if let h = hottest, let v = h.stat.max ?? h.stat.mean {
+                                    Button {
+                                        daySheet = ArchiveDayTarget(year: year, month: h.month, day: h.day)
+                                    } label: {
+                                        Chip(text: "макс \(signed(v))° · \(h.day) \(shortGen[h.month - 1])")
+                                    }
+                                    .buttonStyle(PressStyle())
                                 }
-                                .buttonStyle(PressStyle())
                             }
                         }
                     }
-                    .padding(.top, 6)
                 }
+                .padding(14)
+                .inner(radius: 22)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+                    HStack(spacing: 8) {
+                        yearSummaryMetric("факт", "\(num(rain)) мм")
+                        yearSummaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
+                    }
+                }
+                .padding(14)
+                .inner(radius: 22)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
         .glass()
+    }
+
+    private func yearSummaryMetric(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value)
+                .font(.system(size: 17, weight: .heavy))
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
