@@ -457,7 +457,8 @@ struct HourlyCard: View {
                         }
                         ForEach(0..<items.count, id: \.self) { k in
                             if metric == .rain {
-                                BarMark(x: .value("k", Double(k)), y: .value("v", items[k].level), width: 10)
+                                RectangleMark(xStart: .value("k", Double(k) - 0.09), xEnd: .value("k", Double(k) + 0.09),
+                                              yStart: .value("b", 0.0), yEnd: .value("v", items[k].level))
                                     .foregroundStyle(p.accent)
                                     .cornerRadius(3)
                             } else {
@@ -467,8 +468,8 @@ struct HourlyCard: View {
                             }
                         }
                     }
-                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5))
-                    .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
+                    .chartXScale(domain: -0.5...(Double(items.count) - 0.5), range: .plotDimension(padding: 0))
+                    .chartYScale(domain: (metric == .rain ? 0.0 : lo)...hi, range: .plotDimension(padding: 6))
                     .chartXAxis {
                         AxisMarks(values: Array(0..<items.count).map(Double.init)) { _ in
                             AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
@@ -482,6 +483,7 @@ struct HourlyCard: View {
                     .frame(width: columnWidth * CGFloat(items.count), height: 96)
                 }
             }
+            .contentMargins(0, for: .scrollContent)
         }
         .padding(14)
         .glass()

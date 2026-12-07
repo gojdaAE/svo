@@ -7,6 +7,12 @@ private struct MonthDayEntry: Identifiable {
     let stat: DayStat
 }
 
+private struct DayPrecipEntry: Identifiable {
+    let id: Int
+    var x: Double { Double(id) }
+    let value: Double
+}
+
 struct MonthView: View {
     @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
@@ -17,11 +23,13 @@ struct MonthView: View {
     @State private var day: Int?
     @State private var daySheet: ArchiveDayTarget?
     @State private var chartFlags = TouchFlags()
+    @State private var precipFlags = TouchFlags()
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
     private let genitive = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля",
                             "августа", "сентября", "октября", "ноября", "декабря"]
+    private let shortGen = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 
     private static var calendar: Calendar {
         var c = Calendar(identifier: .gregorian)
@@ -405,14 +413,14 @@ struct MonthView: View {
                         }
                     }
                 }
-                .chartXScale(domain: 1.0...Double(max(2, length)), range: .plotDimension(padding: 6))
+                .chartXScale(domain: 1.0...Double(max(2, length)), range: .plotDimension(padding: 12))
                 .chartYScale(domain: lo...max(hi, lo + 1))
                 .chartXAxis {
                     AxisMarks(values: xTicks) { v in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                        AxisValueLabel {
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
                             if let d = v.as(Double.self) {
-                                Text("\(Int(d))").foregroundStyle(p.muted)
+                                Text("\(Int(d.rounded()))").font(.system(size: 11)).foregroundStyle(p.muted)
                             }
                         }
                     }
@@ -420,7 +428,11 @@ struct MonthView: View {
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                        AxisValueLabel { if let x = v.as(Double.self) { Text(deg(x)).foregroundStyle(p.muted) } }
+                        AxisValueLabel {
+                            if let x = v.as(Double.self) {
+                                Text(deg(x)).font(.system(size: 11)).foregroundStyle(p.muted).frame(width: 36, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .frame(height: 210)
@@ -441,31 +453,60 @@ struct MonthView: View {
     }
 
     private var precipChartCard: some View {
-        let data: [(d: Int, v: Double)] = (rows ?? []).enumerated().compactMap { i, st in st.precip.map { (i + 1, $0) } }
-        let total = data.reduce(0) { $0 + $1.v }
+        let bars: [DayPrecipEntry] = (rows ?? []).enumerated().compactMap { i, st in st.precip.map { DayPrecipEntry(id: i + 1, value: $0) } }
+        let total = bars.reduce(0) { $0 + $1.value }
+        let xTicks = [1, 5, 10, 15, 20, 25, length].map(Double.init)
+        let selPrecip = bars.first(where: { $0.id == selectedDay }).map { num($0.value) } ?? "—"
+
         return VStack(alignment: .leading, spacing: 8) {
             Label13(text: "Осадки за месяц")
-            if data.isEmpty {
+            if bars.isEmpty {
                 Text(isLoading ? "загрузка…" : "данных пока нет").font(.system(size: 14)).foregroundStyle(p.muted)
             } else {
                 Chart {
-                    ForEach(data, id: \.d) { e in
-                        BarMark(x: .value("День", e.d), y: .value("мм", e.v), width: 6)
-                            .foregroundStyle(e.d == selectedDay ? p.ink : p.accent)
+                    ForEach(bars) { e in
+                        RectangleMark(xStart: .value("День", e.x - 0.33), xEnd: .value("День", e.x + 0.33),
+                                      yStart: .value("Низ", 0.0), yEnd: .value("мм", e.value))
+                            .foregroundStyle(e.id == selectedDay ? p.ink : p.accent)
                             .cornerRadius(2)
                     }
+                    RuleMark(x: .value("День", Double(selectedDay)))
+                        .foregroundStyle(p.ink.opacity(0.28))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
                 }
-                .chartXScale(domain: 0...(length + 1))
-                .chartYScale(domain: 0...max(5, (data.map(\.v).max() ?? 0) * 1.15))
-                .chartXAxis { AxisMarks(values: [1, 5, 10, 15, 20, 25, length]) { _ in AxisGridLine(); AxisValueLabel() } }
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        ChartTouchLayer(flags: precipFlags) { pt in
+                            if let d = dayAt(pt.x, proxy, geo) { day = d }
+                        } onScrub: { pt in
+                            if let pt, let d = dayAt(pt.x, proxy, geo) { day = d }
+                        }
+                    }
+                }
+                .chartXScale(domain: 1.0...Double(max(2, length)), range: .plotDimension(padding: 12))
+                .chartYScale(domain: 0...max(5, (bars.map(\.value).max() ?? 0) * 1.15))
+                .chartXAxis {
+                    AxisMarks(values: xTicks) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
+                            if let d = v.as(Double.self) {
+                                Text("\(Int(d.rounded()))").font(.system(size: 11)).foregroundStyle(p.muted)
+                            }
+                        }
+                    }
+                }
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
-                        AxisGridLine()
-                        AxisValueLabel { if let x = v.as(Double.self) { Text(num(x, 0)).foregroundStyle(p.muted) } }
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        AxisValueLabel {
+                            if let x = v.as(Double.self) {
+                                Text(num(x, 0)).font(.system(size: 11)).foregroundStyle(p.muted).frame(width: 36, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .frame(height: 160)
-                Text("Всего за месяц: \(num(total)) мм. Столбцы — осадки по дням, мм")
+                Text("Выбранный день (\(selectedDay) \(shortGen[month - 1])): \(selPrecip) мм · Всего за месяц: \(num(total)) мм")
                     .font(.system(size: 12)).foregroundStyle(p.muted)
             }
         }
@@ -477,12 +518,20 @@ struct MonthView: View {
     // MARK: Сводка за месяц
 
     private var summaryCard: some View {
-        let data = (rows ?? []).filter { $0.mean != nil }
-        let means = data.compactMap(\.mean)
+        let indexed = (rows ?? []).enumerated().filter { $0.element.mean != nil }
+        let means = indexed.compactMap { $0.element.mean }
         let norms = (rows ?? []).compactMap(\.norm)
-        let lows = data.compactMap { $0.min ?? $0.mean }
-        let highs = data.compactMap { $0.max ?? $0.mean }
-        let rain = data.compactMap(\.precip).reduce(0, +)
+        let coldest: (day: Int, val: Double)? = indexed.reduce(nil) { best, item in
+            guard let v = item.element.min ?? item.element.mean else { return best }
+            if best == nil || v < best!.val { return (item.offset + 1, v) }
+            return best
+        }
+        let hottest: (day: Int, val: Double)? = indexed.reduce(nil) { best, item in
+            guard let v = item.element.max ?? item.element.mean else { return best }
+            if best == nil || v > best!.val { return (item.offset + 1, v) }
+            return best
+        }
+        let rain = indexed.compactMap { $0.element.precip }.reduce(0, +)
         let pNorm = monitor.precipNorm(city: city, month: month)
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -492,16 +541,20 @@ struct MonthView: View {
             } else {
                 let avgMean = means.reduce(0, +) / Double(means.count)
                 let avgNorm: Double? = norms.isEmpty ? nil : norms.reduce(0, +) / Double(norms.count)
-                let minVal = lows.min() ?? avgMean
-                let maxVal = highs.max() ?? avgMean
+                let tempColor = p.trendColor(actual: avgMean, norm: avgNorm, threshold: 0.05)
+                let rainColor = p.trendColor(actual: rain, norm: pNorm, threshold: 0.5)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(spacing: 8) {
-                        summaryMetric("факт", signed(avgMean) + "°")
+                    HStack(alignment: .top, spacing: 8) {
+                        summaryMetric("факт", signed(avgMean) + "°", color: tempColor)
                         summaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
-                        summaryMetric("мин", signed(minVal) + "°")
-                        summaryMetric("макс", signed(maxVal) + "°")
+                        summaryDateMetric("мин", coldest.map { signed($0.val) + "°" } ?? "—",
+                                          note: coldest.map { "\($0.day) \(shortGen[month - 1])" },
+                                          day: coldest?.day)
+                        summaryDateMetric("макс", hottest.map { signed($0.val) + "°" } ?? "—",
+                                          note: hottest.map { "\($0.day) \(shortGen[month - 1])" },
+                                          day: hottest?.day)
                     }
                 }
                 .padding(14)
@@ -509,8 +562,8 @@ struct MonthView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(spacing: 8) {
-                        summaryMetric("факт", "\(num(rain)) мм")
+                    HStack(alignment: .top, spacing: 8) {
+                        summaryMetric("факт", "\(num(rain)) мм", color: rainColor)
                         summaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
                     }
                 }
@@ -523,15 +576,40 @@ struct MonthView: View {
         .glass()
     }
 
-    private func summaryMetric(_ label: String, _ value: String) -> some View {
+    private func summaryMetric(_ label: String, _ value: String, color: Color? = nil) -> some View {
         VStack(spacing: 2) {
+            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value)
+                .font(.system(size: 17, weight: .heavy))
+                .foregroundStyle(color ?? p.ink)
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func summaryDateMetric(_ label: String, _ value: String, note: String?, day: Int?) -> some View {
+        let body = VStack(spacing: 2) {
             Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
             Text(value)
                 .font(.system(size: 17, weight: .heavy))
                 .minimumScaleFactor(0.75)
                 .lineLimit(1)
+            if let note {
+                Text(note)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity)
+        if let day {
+            Button { daySheet = ArchiveDayTarget(year: year, month: month, day: day) } label: { body }
+                .buttonStyle(PressStyle())
+        } else {
+            body
+        }
     }
 }
 
@@ -547,6 +625,7 @@ private struct YearDayEntry: Identifiable {
 
 private struct MonthPrecipEntry: Identifiable {
     let id: Int
+    var x: Double { Double(id) }
     let value: Double
 }
 
@@ -1042,13 +1121,16 @@ struct YearView: View {
                         }
                     }
                 }
-                .chartXScale(domain: 1.0...Double(max(2, yearLength)), range: .plotDimension(padding: 4))
+                .chartXScale(domain: 1.0...Double(max(2, yearLength)), range: .plotDimension(padding: 10))
                 .chartYScale(domain: lo...hi)
                 .chartXAxis {
-                    AxisMarks(values: starts.map(Double.init)) { v in
+                    let midpoints: [Double] = (0..<12).map { Double(starts[$0]) + Double(monthLength($0 + 1) - 1) / 2.0 }
+                    AxisMarks(values: starts.map(Double.init)) { _ in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                        AxisValueLabel {
-                            if let d = v.as(Double.self), let idx = starts.firstIndex(of: Int(d.rounded())) {
+                    }
+                    AxisMarks(values: midpoints) { v in
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
+                            if let x = v.as(Double.self), let idx = midpoints.firstIndex(where: { abs($0 - x) < 1 }) {
                                 Text(monthLetters[idx]).font(.system(size: 10)).foregroundStyle(p.muted)
                             }
                         }
@@ -1057,7 +1139,11 @@ struct YearView: View {
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                        AxisValueLabel { if let x = v.as(Double.self) { Text(deg(x)).foregroundStyle(p.muted) } }
+                        AxisValueLabel {
+                            if let x = v.as(Double.self) {
+                                Text(deg(x)).font(.system(size: 11)).foregroundStyle(p.muted).frame(width: 36, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .frame(height: 210)
@@ -1095,27 +1181,35 @@ struct YearView: View {
             } else {
                 Chart {
                     ForEach(bars) { b in
-                        BarMark(x: .value("Месяц", b.id), y: .value("мм", b.value), width: 15)
+                        RectangleMark(xStart: .value("Месяц", b.x - 0.32), xEnd: .value("Месяц", b.x + 0.32),
+                                      yStart: .value("Низ", 0.0), yEnd: .value("мм", b.value))
                             .foregroundStyle(b.id == selectedMonth ? p.ink : p.accent)
                             .cornerRadius(4)
                     }
                 }
-                .chartXScale(domain: 0.3...12.7)
+                .chartXScale(domain: 0.5...12.5, range: .plotDimension(padding: 10))
                 .chartYScale(domain: 0...max(15, (bars.map(\.value).max() ?? 0) * 1.15))
                 .chartXAxis {
-                    AxisMarks(values: Array(1...12)) { v in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let m = v.as(Int.self), (1...12).contains(m) {
-                                Text(monthLetters[m - 1]).font(.system(size: 10)).foregroundStyle(p.muted)
+                    AxisMarks(values: (1...12).map(Double.init)) { v in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
+                            if let m = v.as(Double.self) {
+                                let idx = Int(m.rounded())
+                                if (1...12).contains(idx) {
+                                    Text(monthLetters[idx - 1]).font(.system(size: 10)).foregroundStyle(p.muted)
+                                }
                             }
                         }
                     }
                 }
                 .chartYAxis {
                     AxisMarks(position: .trailing) { v in
-                        AxisGridLine()
-                        AxisValueLabel { if let x = v.as(Double.self) { Text(num(x, 0)).foregroundStyle(p.muted) } }
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                        AxisValueLabel {
+                            if let x = v.as(Double.self) {
+                                Text(num(x, 0)).font(.system(size: 11)).foregroundStyle(p.muted).frame(width: 36, alignment: .leading)
+                            }
+                        }
                     }
                 }
                 .chartOverlay { proxy in
@@ -1161,36 +1255,20 @@ struct YearView: View {
                 let lowVal = coldest.flatMap { $0.stat.min ?? $0.stat.mean } ?? avgMean
                 let highVal = hottest.flatMap { $0.stat.max ?? $0.stat.mean } ?? avgMean
                 let rain = entries.compactMap { $0.stat.precip }.reduce(0, +)
+                let tempColor = p.trendColor(actual: avgMean, norm: avgNorm, threshold: 0.05)
+                let rainColor = p.trendColor(actual: rain, norm: pNorm, threshold: 0.5)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(spacing: 8) {
-                        yearSummaryMetric("факт", signed(avgMean) + "°")
+                    HStack(alignment: .top, spacing: 8) {
+                        yearSummaryMetric("факт", signed(avgMean) + "°", color: tempColor)
                         yearSummaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
-                        yearSummaryMetric("мин", signed(lowVal) + "°")
-                        yearSummaryMetric("макс", signed(highVal) + "°")
-                    }
-                    if coldest != nil || hottest != nil {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                if let c = coldest, let v = c.stat.min ?? c.stat.mean {
-                                    Button {
-                                        daySheet = ArchiveDayTarget(year: year, month: c.month, day: c.day)
-                                    } label: {
-                                        Chip(text: "мин \(signed(v))° · \(c.day) \(shortGen[c.month - 1])")
-                                    }
-                                    .buttonStyle(PressStyle())
-                                }
-                                if let h = hottest, let v = h.stat.max ?? h.stat.mean {
-                                    Button {
-                                        daySheet = ArchiveDayTarget(year: year, month: h.month, day: h.day)
-                                    } label: {
-                                        Chip(text: "макс \(signed(v))° · \(h.day) \(shortGen[h.month - 1])")
-                                    }
-                                    .buttonStyle(PressStyle())
-                                }
-                            }
-                        }
+                        yearDateMetric("мин", signed(lowVal) + "°",
+                                       note: coldest.map { "\($0.day) \(shortGen[$0.month - 1])" },
+                                       target: coldest.map { ArchiveDayTarget(year: year, month: $0.month, day: $0.day) })
+                        yearDateMetric("макс", signed(highVal) + "°",
+                                       note: hottest.map { "\($0.day) \(shortGen[$0.month - 1])" },
+                                       target: hottest.map { ArchiveDayTarget(year: year, month: $0.month, day: $0.day) })
                     }
                 }
                 .padding(14)
@@ -1198,8 +1276,8 @@ struct YearView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(spacing: 8) {
-                        yearSummaryMetric("факт", "\(num(rain)) мм")
+                    HStack(alignment: .top, spacing: 8) {
+                        yearSummaryMetric("факт", "\(num(rain)) мм", color: rainColor)
                         yearSummaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
                     }
                 }
@@ -1212,14 +1290,39 @@ struct YearView: View {
         .glass()
     }
 
-    private func yearSummaryMetric(_ label: String, _ value: String) -> some View {
+    private func yearSummaryMetric(_ label: String, _ value: String, color: Color? = nil) -> some View {
         VStack(spacing: 2) {
+            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value)
+                .font(.system(size: 17, weight: .heavy))
+                .foregroundStyle(color ?? p.ink)
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func yearDateMetric(_ label: String, _ value: String, note: String?, target: ArchiveDayTarget?) -> some View {
+        let body = VStack(spacing: 2) {
             Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
             Text(value)
                 .font(.system(size: 17, weight: .heavy))
                 .minimumScaleFactor(0.75)
                 .lineLimit(1)
+            if let note {
+                Text(note)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity)
+        if let target {
+            Button { daySheet = target } label: { body }
+                .buttonStyle(PressStyle())
+        } else {
+            body
+        }
     }
 }

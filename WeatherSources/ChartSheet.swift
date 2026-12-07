@@ -191,7 +191,8 @@ struct ChartSheet: View {
         Chart {
             ForEach(s.main) { pt in
                 if s.bars {
-                    BarMark(x: .value("Час", pt.x), y: .value("Значение", pt.y), width: 8)
+                    RectangleMark(xStart: .value("Час", pt.x - 0.3), xEnd: .value("Час", pt.x + 0.3),
+                                  yStart: .value("Низ", 0.0), yEnd: .value("Значение", pt.y))
                         .foregroundStyle(p.accent)
                         .cornerRadius(3)
                 } else {
@@ -241,14 +242,14 @@ struct ChartSheet: View {
                 }
             }
         }
-        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 8))
+        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 14))
         .chartYScale(domain: s.lo...s.hi)
         .chartXAxis {
             AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 23.0]) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                AxisValueLabel {
+                AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
                     if let h = value.as(Double.self) {
-                        Text(String(format: "%02d", Int(h))).foregroundStyle(p.muted)
+                        Text(String(format: "%02d", Int(h.rounded()))).font(.system(size: 11)).foregroundStyle(p.muted)
                     }
                 }
             }
@@ -591,14 +592,14 @@ struct ArchiveDaySheet: View {
                 }
             }
         }
-        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 8))
+        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 14))
         .chartYScale(domain: lo...hi)
         .chartXAxis {
             AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 23.0]) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
-                AxisValueLabel {
+                AxisValueLabel(anchor: .top, collisionResolution: .disabled, horizontalSpacing: 0) {
                     if let hr = value.as(Double.self) {
-                        Text(String(format: "%02d", Int(hr))).foregroundStyle(p.muted)
+                        Text(String(format: "%02d", Int(hr.rounded()))).font(.system(size: 11)).foregroundStyle(p.muted)
                     }
                 }
             }

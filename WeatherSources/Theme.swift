@@ -217,6 +217,19 @@ struct Palette {
         if (51...67).contains(code) || (80...82).contains(code) { return .sky }
         return .lilac
     }
+
+    /// Оттенок для сравнения факта с нормой: холодный (ниже нормы) или тёплый (выше нормы).
+    func trendColor(actual: Double?, norm: Double?, threshold: Double = 0.05) -> Color {
+        guard let actual, let norm else { return ink }
+        let diff = actual - norm
+        if diff < -threshold {
+            return isDark ? Color(hex: 0x6EC1FF) : Color(hex: 0x1B63C7)
+        }
+        if diff > threshold {
+            return isDark ? Color(hex: 0xFF9E5E) : Color(hex: 0xC84B16)
+        }
+        return ink
+    }
 }
 
 private struct PaletteKey: EnvironmentKey {
