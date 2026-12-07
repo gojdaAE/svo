@@ -80,6 +80,24 @@ struct Palette {
     static let sunset = Palette.light([0xFFC48A, 0xF08A9A, 0xA46BC9], card: 0xFFEBE4, chip: 0xFAC9BD, ink: 0x44182A,
                                       muted: 0x73384C, accent: 0xC23B5A, shadow: 0x7A1E3C, solid: 0xFFF2EE)
 
+    static let lavender = Palette.light([0xD6DCFF, 0xA8B5F5], card: 0xEEF0FF, chip: 0xCFD6FA, ink: 0x1A2152,
+                                        muted: 0x485085, accent: 0x4A5AE8, shadow: 0x252E78, solid: 0xF4F6FF)
+
+    static let sand = Palette.light([0xF5DFC0, 0xDFB98C], card: 0xFDF4E7, chip: 0xF2D9B6, ink: 0x3E2811,
+                                    muted: 0x6E4E2E, accent: 0xB5651D, shadow: 0x704214, solid: 0xFEF8F0)
+
+    static let sage = Palette.light([0xD2E3C8, 0xA3C293], card: 0xEFF6EB, chip: 0xCFE2C4, ink: 0x1B3318,
+                                    muted: 0x435E3E, accent: 0x3D7A35, shadow: 0x224A1D, solid: 0xF5FAF2)
+
+    static let ice = Palette.light([0xD8F3FA, 0x9AD8EC], card: 0xEEFAFD, chip: 0xC6EAF5, ink: 0x0B3142,
+                                   muted: 0x345F73, accent: 0x0E86B5, shadow: 0x0B4F6C, solid: 0xF4FCFF)
+
+    static let coral = Palette.light([0xFFD0C4, 0xF58F7C], card: 0xFFECE7, chip: 0xFCC7BC, ink: 0x4A1812,
+                                     muted: 0x7A3B33, accent: 0xD94330, shadow: 0x852115, solid: 0xFFF3F0)
+
+    static let caramel = Palette.light([0xEAD4C0, 0xC9A587], card: 0xFBF2EA, chip: 0xE8CEB7, ink: 0x382214,
+                                       muted: 0x664632, accent: 0x9C5528, shadow: 0x5E3419, solid: 0xFDF7F2)
+
     // MARK: Тёмные
 
     static let dark = Palette(
@@ -104,6 +122,24 @@ struct Palette {
     static let amoled = Palette.night([0x000000, 0x000000], card: 0x1A1A1E, chip: 0x2A2A30, ink: 0xFFFFFF,
                                       muted: 0xA0A0AA, accent: 0x7DE3C0, solid: 0x000000)
 
+    static let espresso = Palette.night([0x332018, 0x140C08], card: 0x472E23, chip: 0x5C3D2E, ink: 0xFDF2EA,
+                                        muted: 0xD6B8A4, accent: 0xF5A65B, solid: 0x22150F)
+
+    static let ruby = Palette.night([0x4A0E1C, 0x1A040A], card: 0x66182B, chip: 0x82233A, ink: 0xFFEBEF,
+                                    muted: 0xE3A8B6, accent: 0xFF6B8B, solid: 0x300A14)
+
+    static let emerald = Palette.night([0x0B3B2E, 0x041712], card: 0x135241, chip: 0x1D6B56, ink: 0xE8FBF5,
+                                       muted: 0x9FD4C4, accent: 0x4AF2C2, solid: 0x092920)
+
+    static let cyber = Palette.night([0x1B0E3D, 0x09041A], card: 0x2B185E, chip: 0x3C237D, ink: 0xF2EEFF,
+                                     muted: 0xBDB0E8, accent: 0x00F0FF, solid: 0x130A2B)
+
+    static let slate = Palette.night([0x233042, 0x0E141D], card: 0x314259, chip: 0x405573, ink: 0xEDF3FA,
+                                     muted: 0xB0C0D4, accent: 0x66B8FF, solid: 0x182230)
+
+    static let volcano = Palette.night([0x2E1A16, 0x120907], card: 0x452620, chip: 0x5C332B, ink: 0xFFF0EC,
+                                       muted: 0xD9B0A6, accent: 0xFF6E40, solid: 0x1F110E)
+
     // MARK: Градиентные (3–4 цвета)
 
     static let cotton = Palette.light([0xFFDEE9, 0xE0C3FC, 0xB5FFFC], card: 0xFFF1F8, chip: 0xEBD3F7, ink: 0x2F1C4A,
@@ -115,6 +151,12 @@ struct Palette {
     static let cherry = Palette.light([0xFBD3E9, 0xF7A8C8, 0xE9739B], card: 0xFFE8F1, chip: 0xF8C4DA, ink: 0x4A1230,
                                       muted: 0x75334F, accent: 0xC2185B, shadow: 0x7A1840, solid: 0xFFF0F6)
 
+    static let lagoon = Palette.light([0x9CECFB, 0x65C7F7, 0x96FBC4], card: 0xECFCFF, chip: 0xBFEFF8, ink: 0x083142,
+                                      muted: 0x2E5D70, accent: 0x007CB8, shadow: 0x0A4E70, solid: 0xF2FDFF)
+
+    static let meadow = Palette.light([0xD4FC79, 0x96E6A1, 0x84FAB0], card: 0xF2FCEB, chip: 0xCEEFBE, ink: 0x16361A,
+                                      muted: 0x3E6342, accent: 0x238A36, shadow: 0x165422, solid: 0xF6FDF2)
+
     static let aurora = Palette.night([0x0F2027, 0x203A43, 0x2C7A6E], card: 0x1B3B42, chip: 0x2A5A5E, ink: 0xEAF8F5,
                                       muted: 0xA6D8D0, accent: 0x5CF2B8, solid: 0x10262B)
 
@@ -124,27 +166,47 @@ struct Palette {
     static let midnight = Palette.night([0x141E30, 0x243B55], card: 0x22344F, chip: 0x34507A, ink: 0xEEF4FF,
                                         muted: 0xA9BEDD, accent: 0x7FB5FF, solid: 0x16233A)
 
+    static let cosmos = Palette.night([0x090A1A, 0x1F1147, 0x5A187A, 0x1A2A6C], card: 0x2A1A54, chip: 0x3E2875,
+                                      ink: 0xF5EEFF, muted: 0xC7B4E8, accent: 0xDF7EFF, solid: 0x150E2E)
+
+    static let ember = Palette.night([0x1A0B12, 0x4A191C, 0x8F341E], card: 0x4A1E1E, chip: 0x662B28, ink: 0xFFF0EA,
+                                     muted: 0xE0B3A4, accent: 0xFF944D, solid: 0x260F10)
+
     // MARK: Список
 
     static let themes: [ThemeOption] = [
         ThemeOption(id: "auto", name: "Авто, по погоде"),
-        ThemeOption(id: "lilac", name: "Сиреневая"), ThemeOption(id: "mint", name: "Мятная"),
-        ThemeOption(id: "peach", name: "Персиковая"), ThemeOption(id: "sky", name: "Небесная"),
+        ThemeOption(id: "lilac", name: "Сиреневая"), ThemeOption(id: "lavender", name: "Лавандовая"),
+        ThemeOption(id: "mint", name: "Мятная"), ThemeOption(id: "sage", name: "Шалфей"),
+        ThemeOption(id: "peach", name: "Персиковая"), ThemeOption(id: "coral", name: "Коралловая"),
+        ThemeOption(id: "sky", name: "Небесная"), ThemeOption(id: "ice", name: "Арктика"),
         ThemeOption(id: "rose", name: "Розовая"), ThemeOption(id: "lemon", name: "Лимонная"),
-        ThemeOption(id: "sunset", name: "Закат"),
+        ThemeOption(id: "sand", name: "Песочная"), ThemeOption(id: "caramel", name: "Карамель"),
+        ThemeOption(id: "sunset", name: "Закат"), ThemeOption(id: "cotton", name: "Сладкая вата"),
+        ThemeOption(id: "tropic", name: "Тропики"), ThemeOption(id: "cherry", name: "Сакура"),
+        ThemeOption(id: "lagoon", name: "Лагуна"), ThemeOption(id: "meadow", name: "Альпийский луг"),
         ThemeOption(id: "dark", name: "Тёмная"), ThemeOption(id: "forest", name: "Хвойная"),
-        ThemeOption(id: "ocean", name: "Океан"), ThemeOption(id: "berry", name: "Ягодная"),
+        ThemeOption(id: "emerald", name: "Изумруд"), ThemeOption(id: "ocean", name: "Океан"),
+        ThemeOption(id: "slate", name: "Грозовая"), ThemeOption(id: "berry", name: "Ягодная"),
+        ThemeOption(id: "ruby", name: "Рубиновая"), ThemeOption(id: "espresso", name: "Эспрессо"),
+        ThemeOption(id: "volcano", name: "Вулкан"), ThemeOption(id: "cyber", name: "Неон"),
         ThemeOption(id: "graphite", name: "Графит"), ThemeOption(id: "amoled", name: "AMOLED"),
-        ThemeOption(id: "cotton", name: "Сладкая вата"), ThemeOption(id: "tropic", name: "Тропики"),
-        ThemeOption(id: "cherry", name: "Сакура"), ThemeOption(id: "aurora", name: "Северное сияние"),
-        ThemeOption(id: "twilight", name: "Сумерки"), ThemeOption(id: "midnight", name: "Полночь")
+        ThemeOption(id: "aurora", name: "Северное сияние"), ThemeOption(id: "twilight", name: "Сумерки"),
+        ThemeOption(id: "midnight", name: "Полночь"), ThemeOption(id: "cosmos", name: "Космос"),
+        ThemeOption(id: "ember", name: "Костёр")
     ]
 
     static let table: [String: Palette] = [
-        "lilac": .lilac, "mint": .mint, "peach": .peach, "sky": .sky, "rose": .rose, "lemon": .lemon,
-        "sunset": .sunset, "dark": .dark, "forest": .forest, "ocean": .ocean, "berry": .berry,
-        "graphite": .graphite, "amoled": .amoled, "cotton": .cotton, "tropic": .tropic,
-        "cherry": .cherry, "aurora": .aurora, "twilight": .twilight, "midnight": .midnight
+        "lilac": .lilac, "lavender": .lavender, "mint": .mint, "sage": .sage,
+        "peach": .peach, "coral": .coral, "sky": .sky, "ice": .ice,
+        "rose": .rose, "lemon": .lemon, "sand": .sand, "caramel": .caramel,
+        "sunset": .sunset, "cotton": .cotton, "tropic": .tropic, "cherry": .cherry,
+        "lagoon": .lagoon, "meadow": .meadow,
+        "dark": .dark, "forest": .forest, "emerald": .emerald, "ocean": .ocean,
+        "slate": .slate, "berry": .berry, "ruby": .ruby, "espresso": .espresso,
+        "volcano": .volcano, "cyber": .cyber, "graphite": .graphite, "amoled": .amoled,
+        "aurora": .aurora, "twilight": .twilight, "midnight": .midnight, "cosmos": .cosmos,
+        "ember": .ember
     ]
 
     static func make(theme: String = "auto", code: Int, isDay: Bool) -> Palette {

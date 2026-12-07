@@ -1,9 +1,9 @@
 import SwiftUI
 import WidgetKit
 
-/// Одна страница пейджера: город и вкладка (0 — прогноз, 1 — месяц).
+/// Одна страница пейджера: город и вкладка (0 — прогноз, 1 — месяц, 2 — год).
 /// Все страницы лежат в одной горизонтальной ленте, поэтому свайп листает
-/// «Прогноз → Месяц → следующий город» без вложенных жестов.
+/// «Прогноз → Месяц → Год → следующий город» без вложенных жестов.
 struct PageID: Hashable {
     let city: Int
     let tab: Int
@@ -19,7 +19,7 @@ struct ContentView: View {
     @Namespace private var pill
 
     private var pages: [PageID] {
-        store.cities.flatMap { [PageID(city: $0.id, tab: 0), PageID(city: $0.id, tab: 1)] }
+        store.cities.flatMap { [PageID(city: $0.id, tab: 0), PageID(city: $0.id, tab: 1), PageID(city: $0.id, tab: 2)] }
     }
 
     private var current: PageID {
@@ -48,9 +48,11 @@ struct ContentView: View {
                     LazyHStack(spacing: 0) {
                         ForEach(pages, id: \.self) { pg in
                             if let c = store.cities.first(where: { $0.id == pg.city }) {
-                                CityPage(city: c, tab: pg.tab)
-                                    .containerRelativeFrame(.horizontal)
-                                    .id(pg)
+                                CityPage(city: c, tab: pg.tab) { targetTab in
+                                    withAnimation(.smooth(duration: 0.45)) { page = PageID(city: c.id, tab: targetTab) }
+                                }
+                                .containerRelativeFrame(.horizontal)
+                                .id(pg)
                             }
                         }
                     }
@@ -162,7 +164,7 @@ struct ContentView: View {
 
     private func switcher(_ palette: Palette) -> some View {
         HStack(spacing: 6) {
-            ForEach(Array(["Прогноз", "Месяц"].enumerated()), id: \.offset) { i, name in
+            ForEach(Array(["Прогноз", "Месяц", "Год"].enumerated()), id: \.offset) { i, name in
                 Button {
                     withAnimation(.smooth(duration: 0.45)) { page = PageID(city: city.id, tab: i) }
                 } label: {

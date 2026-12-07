@@ -81,6 +81,45 @@ struct Forecast: Codable {
     func hourlyValue(_ array: [Double?], _ i: Int) -> Double? {
         array.indices.contains(i) ? array[i] : nil
     }
+
+    /// Высота солнца относительно горизонта в градусах (отрицательная — солнце за горизонтом).
+    func sunElevation(day: Int, hour: Double, latitude: Double, longitude: Double = 0) -> Double {
+        guard daily.time.indices.contains(day) else { return 0 }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let midDay = Date(timeIntervalSince1970: TimeInterval(daily.time[day] + utc_offset_seconds + 43200))
+        let n = Double(cal.ordinality(of: .day, in: .year, for: midDay) ?? 1)
+        let decl = (-23.44 * cos(2 * .pi * (n + 10) / 365.24)) * .pi / 180
+        let phi = latitude * .pi / 180
+        let aGeom = sin(phi) * sin(decl)
+        let b = cos(phi) * cos(decl)
+
+        let dayStart = daily.time[day]
+        let rise = daily.sunrise.indices.contains(day) ? Double(daily.sunrise[day] - dayStart) / 3600 : 6
+        let down = daily.sunset.indices.contains(day) ? Double(daily.sunset[day] - dayStart) / 3600 : 18
+        let span = down - rise
+
+        let noon: Double
+        let a: Double
+        if span > 0.2 && span < 23.8 {
+            let h0 = .pi * span / 24
+            let aCal = -b * cos(h0)
+            if abs(aCal - aGeom) < 0.06 {
+                noon = (rise + down) / 2
+                a = aCal
+            } else {
+                noon = 12 + Double(utc_offset_seconds) / 3600 - longitude / 15
+                a = aGeom
+            }
+        } else {
+            noon = 12 + Double(utc_offset_seconds) / 3600 - longitude / 15
+            a = aGeom
+        }
+
+        let hAngle = .pi * (hour - noon) / 12
+        let sinAlt = min(1, max(-1, a + b * cos(hAngle)))
+        return asin(sinAlt) * 180 / .pi
+    }
 }
 
 struct AirResponse: Codable {

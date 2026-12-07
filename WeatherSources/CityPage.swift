@@ -1,14 +1,16 @@
 import SwiftUI
 import Charts
 
-/// Страница города: `tab` 0 — прогноз, 1 — монитор месяца.
+/// Страница города: `tab` 0 — прогноз, 1 — монитор месяца, 2 — монитор года.
 /// Шапку и переключатель рисует ContentView, поэтому страница — только прокручиваемое содержимое.
 struct CityPage: View {
     @EnvironmentObject var store: WeatherStore
+    @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
     @Environment(\.screenInsets) private var insets
     let city: City
     let tab: Int
+    var onSelectTab: ((Int) -> Void)? = nil
     @State private var float = false
     @State private var hourlyMetric: Metric = .temp
     @State private var sheet: SheetRequest?
@@ -20,6 +22,11 @@ struct CityPage: View {
             VStack(spacing: 14) {
                 if tab == 1 {
                     MonthView(city: city)
+                } else if tab == 2 {
+                    YearView(city: city) { y, m in
+                        monitor.requestedMonth[city.id] = MonthTarget(year: y, month: m)
+                        onSelectTab?(1)
+                    }
                 } else if let f {
                     hero(f).appear(0)
                     HourlyCard(forecast: f, metric: $hourlyMetric).appear(0.08)
@@ -52,7 +59,13 @@ struct CityPage: View {
         .scrollIndicators(.hidden)
         .safeAreaPadding(.top, insets.top + Layout.topBar)
         .safeAreaPadding(.bottom, insets.bottom + (store.cities.count > 1 ? 44 : 20))
-        .refreshable { await store.load(city) }
+        .refreshable {
+            if tab == 0 {
+                await store.load(city)
+            } else {
+                await monitor.refreshCity(city)
+            }
+        }
         .sheet(item: $sheet) { request in
             if let f = store.forecasts[city.id] {
                 ChartSheet(forecast: f, air: store.air[city.id] ?? [:], city: city,
@@ -234,10 +247,19 @@ struct CityPage: View {
             .buttonStyle(PressStyle())
 
             Button { sheet = SheetRequest(metric: .sun, day: 0) } label: {
+                let dayBase = f.daily.time.first ?? f.current.time
+                let nowHour = min(24, max(0, Double(f.current.time - dayBase) / 3600))
+                let nowElev = f.sunElevation(day: 0, hour: nowHour, latitude: city.latitude, longitude: city.longitude)
                 VStack(alignment: .leading, spacing: 10) {
-                    Label13(text: "Солнце")
-                    SunArc(progress: sunProgress(f))
-                        .frame(height: 84)
+                    HStack {
+                        Label13(text: "Солнце")
+                        Spacer()
+                        Text(deg(nowElev))
+                            .font(.system(size: 13, weight: .heavy))
+                            .foregroundStyle(p.muted)
+                    }
+                    SunArc(forecast: f, city: city)
+                        .frame(height: 92)
                     Text("\(f.format(f.daily.sunrise[0], "HH:mm")) – \(f.format(f.daily.sunset[0], "HH:mm"))")
                         .font(.system(size: 18, weight: .heavy))
                         .frame(maxWidth: .infinity)
@@ -273,38 +295,75 @@ struct CityPage: View {
         .buttonStyle(PressStyle())
     }
 
-    private func sunProgress(_ f: Forecast) -> Double {
-        let rise = Double(f.daily.sunrise[0]), set = Double(f.daily.sunset[0]), now = Double(f.current.time)
-        guard set > rise else { return 0 }
-        return min(1, max(0, (now - rise) / (set - rise)))
-    }
 }
 
 struct SunArc: View {
     @Environment(\.palette) private var p
-    let progress: Double
+    let forecast: Forecast
+    let city: City
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let start = CGPoint(x: 10, y: h - 12)
-            let end = CGPoint(x: w - 10, y: h - 12)
-            let control = CGPoint(x: w / 2, y: -h * 0.7)
-            let t = progress
-            let x = (1 - t) * (1 - t) * start.x + 2 * (1 - t) * t * control.x + t * t * end.x
-            let y = (1 - t) * (1 - t) * start.y + 2 * (1 - t) * t * control.y + t * t * end.y
+            let samples = 48
+            let pts: [(hour: Double, deg: Double)] = (0...samples).map { k in
+                let hr = Double(k) * 24 / Double(samples)
+                return (hr, forecast.sunElevation(day: 0, hour: hr, latitude: city.latitude, longitude: city.longitude))
+            }
+            let lo = min(-15, (pts.map(\.deg).min() ?? -20) - 3)
+            let hi = max(15, (pts.map(\.deg).max() ?? 20) + 3)
+            let span = max(1, hi - lo)
+            let padX: CGFloat = 8
+            let padY: CGFloat = 9
+            let usableW = max(1, w - padX * 2)
+            let usableH = max(1, h - padY * 2)
+
+            let zeroY = padY + usableH * CGFloat(1 - (0 - lo) / span)
+            let dayBase = forecast.daily.time.first ?? forecast.current.time
+            let nowHour = min(24, max(0, Double(forecast.current.time - dayBase) / 3600))
+            let nowDeg = forecast.sunElevation(day: 0, hour: nowHour, latitude: city.latitude, longitude: city.longitude)
+            let sunX = padX + usableW * CGFloat(nowHour / 24)
+            let sunY = padY + usableH * CGFloat(1 - (nowDeg - lo) / span)
+
+            let curve = Path { path in
+                for (i, pt) in pts.enumerated() {
+                    let cx = padX + usableW * CGFloat(pt.hour / 24)
+                    let cy = padY + usableH * CGFloat(1 - (pt.deg - lo) / span)
+                    if i == 0 { path.move(to: CGPoint(x: cx, y: cy)) }
+                    else { path.addLine(to: CGPoint(x: cx, y: cy)) }
+                }
+            }
+
             ZStack {
+                curve
+                    .stroke(p.muted.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [3, 5]))
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: max(0, min(h, zeroY)))
+                            Color.black
+                        }
+                    }
+                curve
+                    .stroke(p.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .mask(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.black.frame(height: max(0, min(h, zeroY)))
+                            Color.clear
+                        }
+                    }
                 Path { path in
-                    path.move(to: start)
-                    path.addQuadCurve(to: end, control: control)
+                    path.move(to: CGPoint(x: 0, y: zeroY))
+                    path.addLine(to: CGPoint(x: w, y: zeroY))
                 }
-                .stroke(p.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [3, 6]))
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: h - 12))
-                    path.addLine(to: CGPoint(x: w, y: h - 12))
+                .stroke(p.ink.opacity(0.28), lineWidth: 1.5)
+
+                if nowDeg >= 0 {
+                    Circle().fill(p.accent.opacity(0.25)).frame(width: 24, height: 24).position(x: sunX, y: sunY)
+                    Circle().fill(p.accent).frame(width: 14, height: 14).position(x: sunX, y: sunY)
+                } else {
+                    Circle().fill(p.solid).frame(width: 13, height: 13).position(x: sunX, y: sunY)
+                    Circle().strokeBorder(p.accent.opacity(0.85), lineWidth: 3).frame(width: 13, height: 13).position(x: sunX, y: sunY)
                 }
-                .stroke(p.accent, lineWidth: 2)
-                Circle().fill(p.accent).frame(width: 16, height: 16).position(x: x, y: y)
             }
         }
     }

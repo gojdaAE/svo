@@ -34,7 +34,7 @@ struct ChartSheet: View {
     }
 
     private var series: Series {
-        forecast.series(metric, day: day, air: air, latitude: city.latitude)
+        forecast.series(metric, day: day, air: air, latitude: city.latitude, longitude: city.longitude)
     }
 
     private var defaultHour: Int {
@@ -211,6 +211,11 @@ struct ChartSheet: View {
                     .lineStyle(StrokeStyle(lineWidth: 2.5, dash: [5, 5]))
                     .interpolationMethod(.monotone)
             }
+            if s.zeroLine {
+                RuleMark(y: .value("Горизонт", 0))
+                    .foregroundStyle(p.ink.opacity(0.45))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            }
             RuleMark(x: .value("Час", Double(hour)))
                 .foregroundStyle(p.ink.opacity(0.35))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
@@ -313,5 +318,353 @@ struct ChartSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(on ? p.accent : Color.clear, lineWidth: 2))
         }
         .buttonStyle(PressStyle())
+    }
+}
+
+// MARK: - Почасовой график дня из архива
+
+struct ArchiveDaySheet: View {
+    @EnvironmentObject var monitor: MonitorStore
+    @Environment(\.palette) private var p
+    @Environment(\.dismiss) private var dismiss
+
+    let city: City
+    @State private var year: Int
+    @State private var month: Int
+    @State private var day: Int
+    @State private var hours: ArchiveDayHours?
+    @State private var loading = false
+    @State private var selected: Double?
+    @State private var slide: Edge = .trailing
+    @State private var flags = TouchFlags()
+    @State private var lastSwipe = Date.distantPast
+
+    private let genitive = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля",
+                            "августа", "сентября", "октября", "ноября", "декабря"]
+
+    private static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+
+    init(city: City, target: ArchiveDayTarget) {
+        self.city = city
+        _year = State(initialValue: target.year)
+        _month = State(initialValue: target.month)
+        _day = State(initialValue: target.day)
+    }
+
+    private var dateKey: String { "\(city.id)-\(year)-\(month)-\(day)" }
+
+    private var currentDate: Date {
+        Self.calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? Date()
+    }
+
+    private var weekdayTitle: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ru_RU")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "EEEE, d MMMM yyyy"
+        return capitalized(f.string(from: currentDate))
+    }
+
+    var body: some View {
+        let hour = selected.map { min(23, max(0, Int($0.rounded()))) } ?? 12
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Температура · \(city.name)")
+                            .font(.system(size: 20, weight: .heavy))
+                            .lineLimit(1)
+                        Text("\(day) \(genitive[max(0, min(11, month - 1))]) \(String(year))")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(p.muted)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: 44, height: 44)
+                            .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Закрыть")
+                }
+
+                HStack(spacing: 8) {
+                    Button { step(-1) } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: 44, height: 44)
+                            .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .opacity(canStep(-1) ? 1 : 0.35)
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(!canStep(-1))
+
+                    Text(weekdayTitle)
+                        .font(.system(size: 14, weight: .heavy))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.numericText())
+
+                    Button { step(1) } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: 44, height: 44)
+                            .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .opacity(canStep(1) ? 1 : 0.35)
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(!canStep(1))
+                }
+                .padding(6)
+                .inner(radius: 20)
+
+                ZStack(alignment: .top) {
+                    dayContent(hour: hour)
+                        .id(dateKey)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: slide).combined(with: .opacity),
+                            removal: .move(edge: slide == .trailing ? .leading : .trailing).combined(with: .opacity)))
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .padding(16)
+            .background(DaySwipeHook(flags: flags) { left, startX in
+                guard Date().timeIntervalSince(lastSwipe) > 0.4 else { return }
+                lastSwipe = Date()
+                if !left, startX < 36 { dismiss(); return }
+                step(left ? 1 : -1)
+            })
+        }
+        .foregroundStyle(p.ink)
+        .background(p.solid.ignoresSafeArea())
+        .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
+        .sensoryFeedback(.selection, trigger: dateKey)
+        .presentationDetents([.large])
+        .presentationCornerRadius(34)
+        .task(id: dateKey) {
+            await loadHours()
+        }
+    }
+
+    @ViewBuilder
+    private func dayContent(hour: Int) -> some View {
+        if let h = hours, !h.temp.isEmpty {
+            let main = h.temp.first { Int($0.x) == hour }
+            let second = h.feels.first { Int($0.x) == hour }
+            let vals = h.temp.map(\.y)
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(format: "%02d:00", hour))
+                        .font(.system(size: 14))
+                        .foregroundStyle(p.muted)
+                    Text(main.map { deg($0.y) } ?? "—")
+                        .font(.system(size: 52, weight: .heavy))
+                        .contentTransition(.numericText())
+                        .animation(.snappy(duration: 0.2), value: hour)
+                    if let second {
+                        Text("по ощущениям \(deg(second.y))")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(p.muted)
+                    }
+                    if let lo = vals.min(), let hi = vals.max() {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Chip(text: "от \(deg(lo))")
+                                Chip(text: "до \(deg(hi))")
+                                if let norm = h.norm {
+                                    Chip(text: "норма дня \(signed(norm))°")
+                                }
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                }
+
+                archiveChart(h, hour: hour)
+                    .frame(height: 280)
+                    .padding(.top, 18)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Сплошная линия: температура по часам. Пунктир: по ощущениям.")
+                    Text("Нажмите на график или удерживайте и ведите пальцем — значения по часам. Свайп влево/вправо — соседний день.")
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(p.muted)
+
+                if let lo = h.temp.min(by: { $0.y < $1.y }), let hi = h.temp.max(by: { $0.y < $1.y }) {
+                    let avg = vals.reduce(0, +) / Double(vals.count)
+                    let devNote = h.norm.map { "к норме \(signed(avg - $0))°" } ?? "за сутки"
+                    HStack(spacing: 8) {
+                        archiveFact("минимум", deg(lo.y), String(format: "в %02d:00", Int(lo.x)))
+                        archiveFact("максимум", deg(hi.y), String(format: "в %02d:00", Int(hi.x)))
+                        archiveFact("средняя", signed(avg) + "°", devNote)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if loading {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Загрузка почасового архива…")
+                    .font(.system(size: 14))
+                    .foregroundStyle(p.muted)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 320)
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "calendar.badge.exclamationmark")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(p.muted)
+                Text("Почасовые данные для этого дня недоступны")
+                    .font(.system(size: 15, weight: .bold))
+                    .multilineTextAlignment(.center)
+                Button { Task { await loadHours() } } label: {
+                    Text("Повторить")
+                        .font(.system(size: 14, weight: .heavy))
+                        .padding(.horizontal, 20)
+                        .frame(height: 40)
+                        .background(p.chip, in: Capsule())
+                }
+                .buttonStyle(PressStyle())
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 300)
+        }
+    }
+
+    private func archiveChart(_ h: ArchiveDayHours, hour: Int) -> some View {
+        let all = (h.temp + h.feels).map(\.y)
+        let lo = (all.min() ?? 0) - 1.5
+        let hi = max((all.max() ?? 1) + 1.5, lo + 2)
+
+        return Chart {
+            ForEach(h.temp) { pt in
+                AreaMark(x: .value("Час", pt.x), yStart: .value("Низ", lo), yEnd: .value("Температура", pt.y))
+                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.45), p.accent.opacity(0.0)],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.monotone)
+                LineMark(x: .value("Час", pt.x), y: .value("Температура", pt.y), series: .value("Ряд", "температура"))
+                    .foregroundStyle(p.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                    .interpolationMethod(.monotone)
+            }
+            ForEach(h.feels) { pt in
+                LineMark(x: .value("Час", pt.x), y: .value("Температура", pt.y), series: .value("Ряд", "ощущается"))
+                    .foregroundStyle(p.muted)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, dash: [5, 5]))
+                    .interpolationMethod(.monotone)
+            }
+            if let norm = h.norm, norm >= lo && norm <= hi {
+                RuleMark(y: .value("Норма", norm))
+                    .foregroundStyle(p.ink.opacity(0.3))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            }
+            RuleMark(x: .value("Час", Double(hour)))
+                .foregroundStyle(p.ink.opacity(0.35))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            if let point = h.temp.first(where: { Int($0.x) == hour }) {
+                PointMark(x: .value("Час", point.x), y: .value("Температура", point.y))
+                    .symbolSize(420)
+                    .foregroundStyle(p.accent.opacity(0.25))
+                PointMark(x: .value("Час", point.x), y: .value("Температура", point.y))
+                    .symbolSize(120)
+                    .foregroundStyle(p.accent)
+                PointMark(x: .value("Час", point.x), y: .value("Температура", point.y))
+                    .symbolSize(36)
+                    .foregroundStyle(p.solid)
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                ChartTouchLayer(flags: flags) { point in
+                    if let hr = hourAt(point.x, proxy, geo) { selected = hr }
+                } onScrub: { point in
+                    if let point, let hr = hourAt(point.x, proxy, geo) { selected = hr }
+                }
+            }
+        }
+        .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 8))
+        .chartYScale(domain: lo...hi)
+        .chartXAxis {
+            AxisMarks(values: [0.0, 6.0, 12.0, 18.0, 23.0]) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                AxisValueLabel {
+                    if let hr = value.as(Double.self) {
+                        Text(String(format: "%02d", Int(hr))).foregroundStyle(p.muted)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 4])).foregroundStyle(p.muted.opacity(0.35))
+                AxisValueLabel {
+                    if let v = value.as(Double.self) {
+                        Text(deg(v)).foregroundStyle(p.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    private func hourAt(_ x: CGFloat, _ proxy: ChartProxy, _ geo: GeometryProxy) -> Double? {
+        guard let frame = proxy.plotFrame else { return nil }
+        let origin = geo[frame].origin.x
+        guard let h = proxy.value(atX: x - origin, as: Double.self) else { return nil }
+        return min(23, max(0, h))
+    }
+
+    private func archiveFact(_ title: String, _ value: String, _ note: String) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.system(size: 12)).foregroundStyle(p.muted)
+            Text(value).font(.system(size: 17, weight: .heavy)).minimumScaleFactor(0.7).lineLimit(1)
+            Text(note).font(.system(size: 12)).foregroundStyle(p.muted).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .inner()
+    }
+
+    private func canStep(_ delta: Int) -> Bool {
+        guard let next = Self.calendar.date(byAdding: .day, value: delta, to: currentDate) else { return false }
+        let minDate = Self.calendar.date(from: DateComponents(year: 1950, month: 1, day: 1))!
+        let maxDate = Self.calendar.date(byAdding: .day, value: 15, to: Self.calendar.startOfDay(for: Date()))!
+        return next >= minDate && next <= maxDate
+    }
+
+    private func step(_ delta: Int) {
+        guard canStep(delta), let next = Self.calendar.date(byAdding: .day, value: delta, to: currentDate) else { return }
+        let comps = Self.calendar.dateComponents([.year, .month, .day], from: next)
+        guard let y = comps.year, let m = comps.month, let d = comps.day else { return }
+        slide = delta > 0 ? .trailing : .leading
+        selected = nil
+        withAnimation(.smooth(duration: 0.36)) {
+            year = y
+            month = m
+            day = d
+        }
+    }
+
+    private func loadHours() async {
+        let dk = monitor.dayKey(city, year, month, day)
+        if let cached = monitor.dayHours[dk] {
+            hours = cached
+            loading = false
+            return
+        }
+        hours = nil
+        loading = true
+        let fetched = await monitor.loadDayHours(city: city, year: year, month: month, day: day)
+        guard !Task.isCancelled else { return }
+        hours = fetched
+        loading = false
     }
 }

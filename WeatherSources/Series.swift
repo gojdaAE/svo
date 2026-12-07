@@ -30,6 +30,7 @@ struct Series {
     var lo: Double = 0
     var hi: Double = 1
     var bars = false
+    var zeroLine = false
     var secondName = ""
     var legend = ""
     var format: (Double) -> String = { String($0) }
@@ -37,7 +38,7 @@ struct Series {
 
 extension Forecast {
     /// Суточный ряд по часам (0…23) для выбранного дня и показателя.
-    func series(_ metric: Metric, day: Int, air: [Int: Double], latitude: Double) -> Series {
+    func series(_ metric: Metric, day: Int, air: [Int: Double], latitude: Double, longitude: Double = 0) -> Series {
         let start = day * 24
         let idx = Array(start..<min(start + 24, hourly.time.count))
         func pts(_ a: [Double?], _ scale: Double = 1) -> [Pt] {
@@ -94,23 +95,16 @@ extension Forecast {
             s.format = { num($0, 0) }
             s.legend = "УФ-индекс."
         case .sun:
-            let rise = localHour(daily.sunrise[day])
-            let down = localHour(daily.sunset[day])
-            var cal = Calendar(identifier: .gregorian)
-            cal.timeZone = TimeZone(identifier: "UTC")!
-            let date = Date(timeIntervalSince1970: TimeInterval(daily.time[day] + utc_offset_seconds))
-            let n = Double(cal.ordinality(of: .day, in: .year, for: date) ?? 1)
-            let decl = -23.44 * cos(2 * Double.pi * (n + 10) / 365)
-            let top = max(0, 90 - abs(latitude - decl))
             s.main = (0..<24).map { h in
                 let t = Double(h)
-                let v = (t >= rise && t <= down && down > rise) ? top * sin(Double.pi * (t - rise) / (down - rise)) : 0
-                return Pt(id: h, x: t, y: v)
+                return Pt(id: h, x: t, y: sunElevation(day: day, hour: t, latitude: latitude, longitude: longitude))
             }
-            s.lo = 0
-            s.hi = max(5, top + 2)
-            s.format = { num($0, 0) + "°" }
-            s.legend = "Высота солнца над горизонтом (приблизительно). Восход \(format(daily.sunrise[day], "HH:mm")), закат \(format(daily.sunset[day], "HH:mm"))."
+            let all = s.main.map(\.y)
+            s.lo = min(-5, (all.min() ?? -15) - 4)
+            s.hi = max(5, (all.max() ?? 15) + 4)
+            s.zeroLine = true
+            s.format = { deg($0) }
+            s.legend = "Высота солнца относительно горизонта (0° — горизонт, минус — солнце за горизонтом). Восход \(format(daily.sunrise[day], "HH:mm")), закат \(format(daily.sunset[day], "HH:mm"))."
         case .air:
             s.main = idx.enumerated().compactMap { k, i in
                 guard let v = air[hourly.time[i]] else { return nil }
