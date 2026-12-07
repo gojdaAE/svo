@@ -7,34 +7,6 @@ struct SheetRequest: Identifiable {
     let day: Int
 }
 
-private struct ScrollTopKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// Закрытие «натяжением»: потянули вниз от самого верха и отпустили — окно закрывается.
-/// Работает на нативной прокрутке, поэтому не конфликтует с графиком и листанием (iOS 18+).
-private struct PullToDismiss: ViewModifier {
-    let action: () -> Void
-    @State private var pulled: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollGeometryChange(for: CGFloat.self) { g in
-                    max(0, -(g.contentOffset.y + g.contentInsets.top))
-                } action: { _, new in
-                    pulled = new
-                }
-                .onScrollPhaseChange { old, new in
-                    if old == .interacting, new != .interacting, pulled > 80 { action() }
-                }
-        } else {
-            content
-        }
-    }
-}
-
 struct ChartSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
@@ -50,10 +22,7 @@ struct ChartSheet: View {
     @State private var slide: Edge = .trailing
     /// Идёт «прощупывание» графика: в этот момент свайп дней отключён.
     @State private var scrubbing = false
-    /// Контент прокручен до самого верха (иначе свайп вниз — это обычная прокрутка).
-    @State private var atTop = true
-    @State private var touchStart: Date?
-    @State private var touchMode = 0
+    @State private var flags = TouchFlags()
     @State private var lastSwipe = Date.distantPast
 
     init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
@@ -77,10 +46,6 @@ struct ChartSheet: View {
         let hour = selected.map { min(23, max(0, Int($0.rounded()))) } ?? defaultHour
 
         ScrollView {
-            GeometryReader { g in
-                Color.clear.preference(key: ScrollTopKey.self, value: g.frame(in: .named("sheetScroll")).minY)
-            }
-            .frame(height: 0)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("\(metric.title), \(dayTitle(day))")
@@ -141,12 +106,10 @@ struct ChartSheet: View {
                 .contentShape(Rectangle())
             }
             .padding(16)
-            .contentShape(Rectangle())
-            .simultaneousGesture(swipe)
+            // Свайп влево/вправо листает дни; вертикаль — обычная прокрутка,
+            // а сверху тянется вниз и закрывается само окно (системный жест).
+            .background(DaySwipeHook(flags: flags) { left, startX in swipeDays(left ? -100 : 100, startX: startX) })
         }
-        .coordinateSpace(name: "sheetScroll")
-        .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
-        .modifier(PullToDismiss { dismiss() })
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
@@ -188,7 +151,7 @@ struct ChartSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.legend)
-                Text("Свайп по экрану — другой день, вправо от левого края — закрыть. Нажмите на график или удерживайте и ведите пальцем — значения по часам.")
+                Text("Свайп влево или вправо — другой день, вниз от самого верха — закрыть. Нажмите на график или удерживайте и ведите пальцем — значения по часам.")
             }
             .font(.system(size: 13))
             .foregroundStyle(p.muted)
@@ -199,18 +162,6 @@ struct ChartSheet: View {
     }
 
     // MARK: Жесты
-
-    /// Листание дней и закрытие свайпом вправо. Вертикаль целиком отдана прокрутке: окно закрывается
-    /// натяжением вниз (см. PullToDismiss) или системным жестом.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 24)
-            .onEnded { v in
-                guard !scrubbing else { return }
-                let dx = v.translation.width, dy = v.translation.height
-                guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
-                swipeDays(dx, startX: v.startLocation.x)
-            }
-    }
 
     /// Общая обработка горизонтального свайпа (защита от двойного срабатывания: график + область вокруг).
     private func swipeDays(_ dx: CGFloat, startX: CGFloat) {
@@ -277,43 +228,12 @@ struct ChartSheet: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geo in
-                Rectangle()
-                    .fill(Color.clear)
-                    .contentShape(Rectangle())
-                    // Один жест вместо нескольких: быстрый горизонтальный свайп листает дни,
-                    // касание выбирает час, удержание (0,2 с) включает «прощупывание».
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { v in
-                                if touchStart == nil { touchStart = Date(); touchMode = 0 }
-                                let moved = hypot(v.translation.width, v.translation.height)
-                                let held = Date().timeIntervalSince(touchStart ?? Date())
-                                if touchMode == 0 {
-                                    if held >= 0.2, moved < 14 { touchMode = 1 }   // прощупывание
-                                    else if moved >= 14 { touchMode = held < 0.2 || moved > 40 ? 2 : 1 }
-                                }
-                                if touchMode == 1 {
-                                    scrubbing = true
-                                    if let h = hourAt(v.location.x, proxy, geo) { selected = h }
-                                }
-                            }
-                            .onEnded { v in
-                                let mode = touchMode
-                                touchStart = nil
-                                touchMode = 0
-                                let dx = v.translation.width, dy = v.translation.height
-                                if mode == 1 {
-                                    Task {
-                                        try? await Task.sleep(for: .milliseconds(150))
-                                        scrubbing = false
-                                    }
-                                } else if abs(dx) < 10, abs(dy) < 10 {
-                                    if let h = hourAt(v.location.x, proxy, geo) { selected = h }
-                                } else if abs(dx) > 60, abs(dx) > abs(dy) * 1.6 {
-                                    swipeDays(dx, startX: v.startLocation.x)
-                                }
-                            }
-                    )
+                ChartTouchLayer(flags: flags) { point in
+                    if let h = hourAt(point.x, proxy, geo) { selected = h }
+                } onScrub: { point in
+                    if let point, let h = hourAt(point.x, proxy, geo) { selected = h }
+                    scrubbing = point != nil
+                }
             }
         }
         .chartXScale(domain: 0.0...23.0, range: .plotDimension(padding: 8))
