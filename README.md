@@ -8,7 +8,7 @@
 Target приложения → General → Display Name → `Погода`.
 
 ## 3. Иконка
-Перетащи `Assets/AppIcon.appiconset` в `Assets.xcassets` (замени старую).
+Перетащи `Assets/Assets.xcassets/AppIcon.appiconset` в `Assets.xcassets` (замени старую).
 В иконке три варианта: обычная, тёмная и tinted для iOS 18.
 Target → Build Settings → Primary App Icon Set Name = `AppIcon`.
 

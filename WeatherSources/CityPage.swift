@@ -382,31 +382,37 @@ struct HourlyCard: View {
                         }
                     }
                     Chart {
+                        if metric != .rain {
+                            // Крайние точки продолжают линию до границ карточки, чтобы график не обрывался.
+                            ForEach(-1...items.count, id: \.self) { k in
+                                let level = items[min(items.count - 1, max(0, k))].level
+                                AreaMark(x: .value("k", Double(k)), yStart: .value("b", lo), yEnd: .value("v", level))
+                                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
+                                                                    startPoint: .top, endPoint: .bottom))
+                                    .interpolationMethod(.monotone)
+                                LineMark(x: .value("k", Double(k)), y: .value("v", level))
+                                    .foregroundStyle(p.accent)
+                                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                                    .interpolationMethod(.monotone)
+                            }
+                        }
                         ForEach(0..<items.count, id: \.self) { k in
                             if metric == .rain {
                                 BarMark(x: .value("k", Double(k)), y: .value("v", items[k].level), width: 10)
                                     .foregroundStyle(p.accent)
                                     .cornerRadius(3)
                             } else {
-                                AreaMark(x: .value("k", Double(k)), yStart: .value("b", lo), yEnd: .value("v", items[k].level))
-                                    .foregroundStyle(LinearGradient(colors: [p.accent.opacity(0.32), p.accent.opacity(0.02)],
-                                                                    startPoint: .top, endPoint: .bottom))
-                                    .interpolationMethod(.catmullRom)
-                                LineMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
-                                    .foregroundStyle(p.accent)
-                                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
-                                    .interpolationMethod(.catmullRom)
                                 PointMark(x: .value("k", Double(k)), y: .value("v", items[k].level))
                                     .symbolSize(50)
                                     .foregroundStyle(p.accent)
                             }
                         }
                     }
-                    .chartXScale(domain: -1.0...(Double(items.count) - 0.5))
+                    .chartXScale(domain: -1.0...Double(items.count))
                     .chartYScale(domain: (metric == .rain ? 0 : lo)...hi)
                     .chartXAxis(.hidden)
                     .chartYAxis(.hidden)
-                    .frame(width: columnWidth * (CGFloat(items.count) + 0.5), height: 96)
+                    .frame(width: columnWidth * (CGFloat(items.count) + 1), height: 96)
                 }
             }
         }
