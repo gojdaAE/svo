@@ -139,13 +139,13 @@ struct ChartSheet: View {
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .simultaneousGesture(swipe)
             }
             .padding(16)
+            .contentShape(Rectangle())
+            .simultaneousGesture(swipe)
         }
         .coordinateSpace(name: "sheetScroll")
         .onPreferenceChange(ScrollTopKey.self) { atTop = $0 > -4 }
-        .scrollBounceBehavior(.always)
         .modifier(PullToDismiss { dismiss() })
         .foregroundStyle(p.ink)
         .background(p.solid.ignoresSafeArea())
