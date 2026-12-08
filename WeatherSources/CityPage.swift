@@ -23,8 +23,8 @@ struct CityPage: View {
                 if tab == 1 {
                     MonthView(city: city)
                 } else if tab == 2 {
-                    YearView(city: city) { y, m in
-                        monitor.requestedMonth[city.id] = MonthTarget(year: y, month: m)
+                    YearView(city: city) { y, m, d in
+                        monitor.requestedMonth[city.id] = MonthTarget(year: y, month: m, day: d)
                         onSelectTab?(1)
                     }
                 } else if let f {

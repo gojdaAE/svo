@@ -13,6 +13,48 @@ private struct DayPrecipEntry: Identifiable {
     let value: Double
 }
 
+private struct MetricBubble: View {
+    @Environment(\.palette) private var p
+    let label: String
+    let value: String
+    var note: String? = nil
+    var valueColor: Color? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        let box = VStack(spacing: 3) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(p.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(value)
+                .font(.system(size: 18, weight: .heavy))
+                .foregroundStyle(valueColor ?? p.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            if let note {
+                Text(note)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(action != nil ? p.accent : p.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .inner(radius: 18)
+
+        if let action {
+            Button(action: action) { box }
+                .buttonStyle(PressStyle())
+        } else {
+            box
+        }
+    }
+}
+
 struct MonthView: View {
     @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
@@ -82,7 +124,8 @@ struct MonthView: View {
             tempChartCard.appear(0.12)
             precipChartCard.appear(0.14)
             summaryCard.appear(0.16)
-            Text("Норма — среднее за 1991–2020 по реанализу ERA5 для того же числа. Данные: Open-Meteo.com")
+            monthRecordsCard.appear(0.18)
+            Text("Норма — среднее за 1991–2020, рекорды — с 1950 года по реанализу ERA5. Данные: Open-Meteo.com")
                 .font(.system(size: 12))
                 .foregroundStyle(p.muted)
                 .multilineTextAlignment(.center)
@@ -105,10 +148,10 @@ struct MonthView: View {
     private func consumeRequestedMonth() {
         guard let req = monitor.requestedMonth[city.id] else { return }
         monitor.requestedMonth[city.id] = nil
-        if year != req.year || month != req.month {
+        if year != req.year || month != req.month || day != req.day {
             year = req.year
             month = req.month
-            day = nil
+            day = req.day
         }
     }
 
@@ -518,7 +561,8 @@ struct MonthView: View {
     // MARK: Сводка за месяц
 
     private var summaryCard: some View {
-        let indexed = (rows ?? []).enumerated().filter { $0.element.mean != nil }
+        let maxObsDay = isCurrent ? now.day : length
+        let indexed = (rows ?? []).enumerated().filter { ($0.offset + 1) <= maxObsDay && $0.element.mean != nil }
         let means = indexed.compactMap { $0.element.mean }
         let norms = (rows ?? []).compactMap(\.norm)
         let coldest: (day: Int, val: Double)? = indexed.reduce(nil) { best, item in
@@ -531,10 +575,21 @@ struct MonthView: View {
             if best == nil || v > best!.val { return (item.offset + 1, v) }
             return best
         }
-        let rain = indexed.compactMap { $0.element.precip }.reduce(0, +)
+        let wettestDay: (day: Int, val: Double)? = (rows ?? []).enumerated()
+            .filter { ($0.offset + 1) <= maxObsDay }
+            .reduce(nil) { best, item in
+                guard let v = item.element.precip else { return best }
+                if best == nil || v > best!.val { return (item.offset + 1, v) }
+                return best
+            }
+        let rain = (rows ?? []).enumerated()
+            .filter { ($0.offset + 1) <= maxObsDay }
+            .compactMap { $0.element.precip }
+            .reduce(0, +)
         let pNorm = monitor.precipNorm(city: city, month: month)
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             Label13(text: "За месяц")
             if means.isEmpty {
                 Text("данных пока нет").font(.system(size: 15, weight: .heavy))
@@ -542,33 +597,42 @@ struct MonthView: View {
                 let avgMean = means.reduce(0, +) / Double(means.count)
                 let avgNorm: Double? = norms.isEmpty ? nil : norms.reduce(0, +) / Double(norms.count)
                 let tempColor = p.trendColor(actual: avgMean, norm: avgNorm, threshold: 0.05)
-                let rainColor = p.trendColor(actual: rain, norm: pNorm, threshold: 0.5)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(alignment: .top, spacing: 8) {
-                        summaryMetric("факт", signed(avgMean) + "°", color: tempColor)
-                        summaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
-                        summaryDateMetric("мин", coldest.map { signed($0.val) + "°" } ?? "—",
-                                          note: coldest.map { "\($0.day) \(shortGen[month - 1])" },
-                                          day: coldest?.day)
-                        summaryDateMetric("макс", hottest.map { signed($0.val) + "°" } ?? "—",
-                                          note: hottest.map { "\($0.day) \(shortGen[month - 1])" },
-                                          day: hottest?.day)
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        MetricBubble(label: "факт", value: signed(avgMean) + "°", valueColor: tempColor)
+                        MetricBubble(label: "норма", value: avgNorm.map { signed($0) + "°" } ?? "—")
+                        MetricBubble(
+                            label: "минимум",
+                            value: coldest.map { signed($0.val) + "°" } ?? "—",
+                            note: coldest.map { "\($0.day) \(shortGen[month - 1])" },
+                            action: coldest.map { c in { daySheet = ArchiveDayTarget(year: year, month: month, day: c.day) } }
+                        )
+                        MetricBubble(
+                            label: "максимум",
+                            value: hottest.map { signed($0.val) + "°" } ?? "—",
+                            note: hottest.map { "\($0.day) \(shortGen[month - 1])" },
+                            action: hottest.map { h in { daySheet = ArchiveDayTarget(year: year, month: month, day: h.day) } }
+                        )
                     }
                 }
-                .padding(14)
-                .inner(radius: 22)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(alignment: .top, spacing: 8) {
-                        summaryMetric("факт", "\(num(rain)) мм", color: rainColor)
-                        summaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        MetricBubble(label: "факт", value: "\(num(rain)) мм")
+                        MetricBubble(label: "норма", value: pNorm.map { "\(num($0, 0)) мм" } ?? "—")
                     }
+                    MetricBubble(
+                        label: "максимум за сутки",
+                        value: wettestDay.map { "\(num($0.val)) мм" } ?? "—",
+                        note: wettestDay.flatMap { $0.val > 0.04 ? "\($0.day) \(shortGen[month - 1])" : nil },
+                        action: wettestDay.flatMap { w in
+                            w.val > 0.04 ? { withAnimation(.snappy(duration: 0.22)) { day = w.day } } : nil
+                        }
+                    )
                 }
-                .padding(14)
-                .inner(radius: 22)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -576,39 +640,106 @@ struct MonthView: View {
         .glass()
     }
 
-    private func summaryMetric(_ label: String, _ value: String, color: Color? = nil) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
-            Text(value)
-                .font(.system(size: 17, weight: .heavy))
-                .foregroundStyle(color ?? p.ink)
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
+    // MARK: Рекорды месяца за всё время
+
+    private var monthRecordsCard: some View {
+        let info = monitor.monthRecords(city: city, month: month)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label13(text: "Рекорды \(genitive[month - 1])")
+                Spacer()
+                if let info {
+                    Text("\(String(info.startYear))–\(String(info.endYear))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.muted)
+                }
+            }
+            if let info {
+                monthRecordsContent(info.records)
+            } else if monitor.isClimateLoading(city) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Подсчёт рекордов с 1950 года…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(p.muted)
+                }
+            } else {
+                HStack {
+                    Text("Рекорды пока недоступны")
+                        .font(.system(size: 14))
+                        .foregroundStyle(p.muted)
+                    Spacer()
+                    Button {
+                        Task { _ = await monitor.loadClimate(city, force: true) }
+                    } label: {
+                        Chip(text: "Повторить")
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .glass()
     }
 
     @ViewBuilder
-    private func summaryDateMetric(_ label: String, _ value: String, note: String?, day: Int?) -> some View {
-        let body = VStack(spacing: 2) {
-            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
-            Text(value)
-                .font(.system(size: 17, weight: .heavy))
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
-            if let note {
-                Text(note)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(p.accent)
-                    .lineLimit(1)
+    private func monthRecordsContent(_ r: MonthClimateRecords) -> some View {
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+            LazyVGrid(columns: cols, spacing: 8) {
+                MetricBubble(
+                    label: "абс. минимум",
+                    value: r.minTempDay.map { signed($0.value) + "°" } ?? "—",
+                    note: r.minTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
+                    action: r.minTempDay.map { d in { daySheet = d.target } }
+                )
+                MetricBubble(
+                    label: "абс. максимум",
+                    value: r.maxTempDay.map { signed($0.value) + "°" } ?? "—",
+                    note: r.maxTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
+                    action: r.maxTempDay.map { d in { daySheet = d.target } }
+                )
+                MetricBubble(
+                    label: "самый холодный",
+                    value: r.coldestMonth.map { signed($0.value) + "°" } ?? "—",
+                    note: r.coldestMonth.map { "\(String($0.year)) год" },
+                    action: r.coldestMonth.map { cm in { withAnimation(.smooth) { year = cm.year; day = nil } } }
+                )
+                MetricBubble(
+                    label: "самый тёплый",
+                    value: r.warmestMonth.map { signed($0.value) + "°" } ?? "—",
+                    note: r.warmestMonth.map { "\(String($0.year)) год" },
+                    action: r.warmestMonth.map { wm in { withAnimation(.smooth) { year = wm.year; day = nil } } }
+                )
             }
         }
-        .frame(maxWidth: .infinity)
-        if let day {
-            Button { daySheet = ArchiveDayTarget(year: year, month: month, day: day) } label: { body }
-                .buttonStyle(PressStyle())
-        } else {
-            body
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+            LazyVGrid(columns: cols, spacing: 8) {
+                MetricBubble(
+                    label: "самый влажный",
+                    value: r.wettestMonth.map { "\(num($0.value, 0)) мм" } ?? "—",
+                    note: r.wettestMonth.map { "\(String($0.year)) год" },
+                    action: r.wettestMonth.map { wm in { withAnimation(.smooth) { year = wm.year; day = nil } } }
+                )
+                MetricBubble(
+                    label: "самый сухой",
+                    value: r.driestMonth.map { "\(num($0.value)) мм" } ?? "—",
+                    note: r.driestMonth.map { "\(String($0.year)) год" },
+                    action: r.driestMonth.map { dm in { withAnimation(.smooth) { year = dm.year; day = nil } } }
+                )
+            }
+            MetricBubble(
+                label: "максимум за сутки",
+                value: r.maxPrecipDay.map { "\(num($0.value)) мм" } ?? "—",
+                note: r.maxPrecipDay.flatMap { $0.value > 0.04 ? "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" : nil },
+                action: r.maxPrecipDay.flatMap { pd in
+                    pd.value > 0.04 ? { withAnimation(.smooth) { year = pd.year; month = pd.month; day = pd.day } } : nil
+                }
+            )
         }
     }
 }
@@ -650,7 +781,7 @@ struct YearView: View {
     @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
     let city: City
-    var openMonth: ((Int, Int) -> Void)? = nil
+    var openMonth: ((Int, Int, Int?) -> Void)? = nil
 
     @State private var year: Int
     @State private var selectedMonth: Int
@@ -670,7 +801,7 @@ struct YearView: View {
         return c
     }
 
-    init(city: City, openMonth: ((Int, Int) -> Void)? = nil) {
+    init(city: City, openMonth: ((Int, Int, Int?) -> Void)? = nil) {
         self.city = city
         self.openMonth = openMonth
         let comps = Calendar.current.dateComponents([.year, .month], from: Date())
@@ -678,9 +809,9 @@ struct YearView: View {
         _selectedMonth = State(initialValue: comps.month ?? 1)
     }
 
-    private var now: (year: Int, month: Int) {
-        let c = Calendar.current.dateComponents([.year, .month], from: Date())
-        return (c.year ?? 2026, c.month ?? 1)
+    private var now: (year: Int, month: Int, day: Int) {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return (c.year ?? 2026, c.month ?? 1, c.day ?? 1)
     }
 
     private var isCurrentYear: Bool { year == now.year }
@@ -770,7 +901,8 @@ struct YearView: View {
             tempChartCard.appear(0.12)
             precipChartCard.appear(0.14)
             summaryCard.appear(0.16)
-            Text("Норма — среднее за 1991–2020 по реанализу ERA5 для каждого числа года. Данные: Open-Meteo.com")
+            allTimeRecordsCard.appear(0.18)
+            Text("Норма — среднее за 1991–2020, рекорды — с 1950 года по реанализу ERA5. Данные: Open-Meteo.com")
                 .font(.system(size: 12))
                 .foregroundStyle(p.muted)
                 .multilineTextAlignment(.center)
@@ -830,7 +962,7 @@ struct YearView: View {
             if let openMonth {
                 let canOpen = (year * 12 + selectedMonth - 1) <= (now.year * 12 + now.month - 1)
                 Button {
-                    openMonth(year, selectedMonth)
+                    openMonth(year, selectedMonth, nil)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar")
@@ -969,7 +1101,7 @@ struct YearView: View {
 
         return Button {
             if selectedMonth == m, canOpen, let openMonth {
-                openMonth(year, m)
+                openMonth(year, m, nil)
             } else {
                 selectedDayOfYear = nil
                 withAnimation(.snappy(duration: 0.22)) { selectedMonth = m }
@@ -1238,14 +1370,36 @@ struct YearView: View {
     // MARK: Сводка за год
 
     private var summaryCard: some View {
-        let entries = yearEntries.filter { $0.stat.mean != nil }
+        let observed = yearEntries.filter { e in
+            !isCurrentYear || e.month < now.month || (e.month == now.month && e.day <= now.day)
+        }
+        let entries = observed.filter { $0.stat.mean != nil }
         let means = entries.compactMap { $0.stat.mean }
-        let norms = yearEntries.compactMap { $0.stat.norm }
+        let norms = observed.compactMap { $0.stat.norm }
         let coldest = entries.min { ($0.stat.min ?? $0.stat.mean ?? 0) < ($1.stat.min ?? $1.stat.mean ?? 0) }
         let hottest = entries.max { ($0.stat.max ?? $0.stat.mean ?? 0) < ($1.stat.max ?? $1.stat.mean ?? 0) }
+        let wettestDay = observed.filter { $0.stat.precip != nil }.max { ($0.stat.precip ?? 0) < ($1.stat.precip ?? 0) }
         let pNorm = monitor.yearPrecipNorm(city: city)
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
-        return VStack(alignment: .leading, spacing: 10) {
+        let monthStats: [(month: Int, mean: Double?, tempDays: Int, precip: Double?, precipDays: Int, complete: Bool)] = (1...12).map { m in
+            let mEntries = observed.filter { $0.month == m }
+            let tVals = mEntries.compactMap { $0.stat.mean }
+            let pVals = mEntries.compactMap { $0.stat.precip }
+            let mMean = tVals.isEmpty ? nil : tVals.reduce(0, +) / Double(tVals.count)
+            let mPrecip = pVals.isEmpty ? nil : pVals.reduce(0, +)
+            let complete = !isCurrentYear || m < now.month || (m == now.month && now.day >= monthLength(m))
+            return (m, mMean, tVals.count, mPrecip, pVals.count, complete)
+        }
+        let tempPool = monthStats.filter { $0.mean != nil && ($0.complete || $0.tempDays >= 15) }
+        let tempMonths = tempPool.isEmpty ? monthStats.filter { $0.mean != nil } : tempPool
+        let coldestMonth = tempMonths.min { ($0.mean ?? 0) < ($1.mean ?? 0) }
+        let warmestMonth = tempMonths.max { ($0.mean ?? 0) < ($1.mean ?? 0) }
+        let wettestMonth = monthStats.filter { $0.precip != nil }.max { ($0.precip ?? 0) < ($1.precip ?? 0) }
+        let driestMonth = monthStats.filter { $0.precip != nil && $0.complete && $0.precipDays >= monthLength($0.month) }
+            .min { ($0.precip ?? 0) < ($1.precip ?? 0) }
+
+        return VStack(alignment: .leading, spacing: 12) {
             Label13(text: "За год")
             if means.isEmpty {
                 Text("данных пока нет").font(.system(size: 15, weight: .heavy))
@@ -1254,35 +1408,85 @@ struct YearView: View {
                 let avgNorm: Double? = norms.isEmpty ? nil : norms.reduce(0, +) / Double(norms.count)
                 let lowVal = coldest.flatMap { $0.stat.min ?? $0.stat.mean } ?? avgMean
                 let highVal = hottest.flatMap { $0.stat.max ?? $0.stat.mean } ?? avgMean
-                let rain = entries.compactMap { $0.stat.precip }.reduce(0, +)
+                let rain = observed.compactMap { $0.stat.precip }.reduce(0, +)
                 let tempColor = p.trendColor(actual: avgMean, norm: avgNorm, threshold: 0.05)
-                let rainColor = p.trendColor(actual: rain, norm: pNorm, threshold: 0.5)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(alignment: .top, spacing: 8) {
-                        yearSummaryMetric("факт", signed(avgMean) + "°", color: tempColor)
-                        yearSummaryMetric("норма", avgNorm.map { signed($0) + "°" } ?? "—")
-                        yearDateMetric("мин", signed(lowVal) + "°",
-                                       note: coldest.map { "\($0.day) \(shortGen[$0.month - 1])" },
-                                       target: coldest.map { ArchiveDayTarget(year: year, month: $0.month, day: $0.day) })
-                        yearDateMetric("макс", signed(highVal) + "°",
-                                       note: hottest.map { "\($0.day) \(shortGen[$0.month - 1])" },
-                                       target: hottest.map { ArchiveDayTarget(year: year, month: $0.month, day: $0.day) })
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        MetricBubble(label: "факт", value: signed(avgMean) + "°", valueColor: tempColor)
+                        MetricBubble(label: "норма", value: avgNorm.map { signed($0) + "°" } ?? "—")
+                        MetricBubble(
+                            label: "минимум",
+                            value: signed(lowVal) + "°",
+                            note: coldest.map { "\($0.day) \(shortGen[$0.month - 1])" },
+                            action: coldest.map { c in { daySheet = ArchiveDayTarget(year: year, month: c.month, day: c.day) } }
+                        )
+                        MetricBubble(
+                            label: "максимум",
+                            value: signed(highVal) + "°",
+                            note: hottest.map { "\($0.day) \(shortGen[$0.month - 1])" },
+                            action: hottest.map { h in { daySheet = ArchiveDayTarget(year: year, month: h.month, day: h.day) } }
+                        )
+                        MetricBubble(
+                            label: "холодный месяц",
+                            value: coldestMonth.flatMap { $0.mean }.map { signed($0) + "°" } ?? "—",
+                            note: coldestMonth.map { monthNames[$0.month - 1].lowercased() },
+                            action: coldestMonth.map { cm in
+                                { withAnimation(.snappy(duration: 0.22)) { selectedMonth = cm.month; selectedDayOfYear = nil } }
+                            }
+                        )
+                        MetricBubble(
+                            label: "тёплый месяц",
+                            value: warmestMonth.flatMap { $0.mean }.map { signed($0) + "°" } ?? "—",
+                            note: warmestMonth.map { monthNames[$0.month - 1].lowercased() },
+                            action: warmestMonth.map { wm in
+                                { withAnimation(.snappy(duration: 0.22)) { selectedMonth = wm.month; selectedDayOfYear = nil } }
+                            }
+                        )
                     }
                 }
-                .padding(14)
-                .inner(radius: 22)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
-                    HStack(alignment: .top, spacing: 8) {
-                        yearSummaryMetric("факт", "\(num(rain)) мм", color: rainColor)
-                        yearSummaryMetric("норма", pNorm.map { "\(num($0, 0)) мм" } ?? "—")
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        MetricBubble(label: "факт", value: "\(num(rain)) мм")
+                        MetricBubble(label: "норма", value: pNorm.map { "\(num($0, 0)) мм" } ?? "—")
+                        MetricBubble(
+                            label: "влажный месяц",
+                            value: wettestMonth.flatMap { $0.precip }.map { "\(num($0)) мм" } ?? "—",
+                            note: wettestMonth.map { monthNames[$0.month - 1].lowercased() },
+                            action: wettestMonth.map { wm in
+                                { withAnimation(.snappy(duration: 0.22)) { selectedMonth = wm.month; selectedDayOfYear = nil } }
+                            }
+                        )
+                        MetricBubble(
+                            label: "сухой месяц",
+                            value: driestMonth.flatMap { $0.precip }.map { "\(num($0)) мм" } ?? "—",
+                            note: driestMonth.map { monthNames[$0.month - 1].lowercased() },
+                            action: driestMonth.map { dm in
+                                { withAnimation(.snappy(duration: 0.22)) { selectedMonth = dm.month; selectedDayOfYear = nil } }
+                            }
+                        )
                     }
+                    MetricBubble(
+                        label: "максимум за сутки",
+                        value: wettestDay.flatMap { $0.stat.precip }.map { "\(num($0)) мм" } ?? "—",
+                        note: wettestDay.flatMap { w in
+                            (w.stat.precip ?? 0) > 0.04 ? "\(w.day) \(shortGen[w.month - 1])" : nil
+                        },
+                        action: wettestDay.flatMap { w in
+                            guard (w.stat.precip ?? 0) > 0.04 else { return nil }
+                            return {
+                                if let openMonth {
+                                    openMonth(year, w.month, w.day)
+                                } else {
+                                    withAnimation(.snappy(duration: 0.22)) { selectedMonth = w.month; selectedDayOfYear = nil }
+                                }
+                            }
+                        }
+                    )
                 }
-                .padding(14)
-                .inner(radius: 22)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1290,39 +1494,129 @@ struct YearView: View {
         .glass()
     }
 
-    private func yearSummaryMetric(_ label: String, _ value: String, color: Color? = nil) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
-            Text(value)
-                .font(.system(size: 17, weight: .heavy))
-                .foregroundStyle(color ?? p.ink)
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
+    // MARK: Рекорды за все годы
+
+    private var allTimeRecordsCard: some View {
+        let rec = monitor.allTimeRecords(city: city)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label13(text: "Рекорды за все годы")
+                Spacer()
+                if let rec {
+                    Text("\(String(rec.startYear))–\(String(rec.endYear))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(p.muted)
+                }
+            }
+            if let rec {
+                allTimeRecordsContent(rec)
+            } else if monitor.isClimateLoading(city) {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Подсчёт рекордов с 1950 года…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(p.muted)
+                }
+            } else {
+                HStack {
+                    Text("Рекорды пока недоступны")
+                        .font(.system(size: 14))
+                        .foregroundStyle(p.muted)
+                    Spacer()
+                    Button {
+                        Task { _ = await monitor.loadClimate(city, force: true) }
+                    } label: {
+                        Chip(text: "Повторить")
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .glass()
     }
 
     @ViewBuilder
-    private func yearDateMetric(_ label: String, _ value: String, note: String?, target: ArchiveDayTarget?) -> some View {
-        let body = VStack(spacing: 2) {
-            Text(label).font(.system(size: 12)).foregroundStyle(p.muted)
-            Text(value)
-                .font(.system(size: 17, weight: .heavy))
-                .minimumScaleFactor(0.75)
-                .lineLimit(1)
-            if let note {
-                Text(note)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(p.accent)
-                    .lineLimit(1)
+    private func allTimeRecordsContent(_ rec: AllTimeClimateRecords) -> some View {
+        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Температура").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+            LazyVGrid(columns: cols, spacing: 8) {
+                MetricBubble(
+                    label: "абс. минимум",
+                    value: rec.minTempDay.map { signed($0.value) + "°" } ?? "—",
+                    note: rec.minTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
+                    action: rec.minTempDay.map { d in { daySheet = d.target } }
+                )
+                MetricBubble(
+                    label: "абс. максимум",
+                    value: rec.maxTempDay.map { signed($0.value) + "°" } ?? "—",
+                    note: rec.maxTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
+                    action: rec.maxTempDay.map { d in { daySheet = d.target } }
+                )
+                MetricBubble(
+                    label: "холодный год",
+                    value: rec.coldestYear.map { signed($0.value) + "°" } ?? "—",
+                    note: rec.coldestYear.map { "\(String($0.year)) год" },
+                    action: rec.coldestYear.map { cy in { withAnimation(.smooth) { year = cy.year } } }
+                )
+                MetricBubble(
+                    label: "тёплый год",
+                    value: rec.warmestYear.map { signed($0.value) + "°" } ?? "—",
+                    note: rec.warmestYear.map { "\(String($0.year)) год" },
+                    action: rec.warmestYear.map { wy in { withAnimation(.smooth) { year = wy.year } } }
+                )
             }
         }
-        .frame(maxWidth: .infinity)
-        if let target {
-            Button { daySheet = target } label: { body }
-                .buttonStyle(PressStyle())
-        } else {
-            body
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Осадки").font(.system(size: 13, weight: .bold)).foregroundStyle(p.muted)
+            LazyVGrid(columns: cols, spacing: 8) {
+                MetricBubble(
+                    label: "влажный год",
+                    value: rec.wettestYear.map { "\(num($0.value, 0)) мм" } ?? "—",
+                    note: rec.wettestYear.map { "\(String($0.year)) год" },
+                    action: rec.wettestYear.map { wy in { withAnimation(.smooth) { year = wy.year } } }
+                )
+                MetricBubble(
+                    label: "сухой год",
+                    value: rec.driestYear.map { "\(num($0.value, 0)) мм" } ?? "—",
+                    note: rec.driestYear.map { "\(String($0.year)) год" },
+                    action: rec.driestYear.map { dy in { withAnimation(.smooth) { year = dy.year } } }
+                )
+                MetricBubble(
+                    label: "влажный месяц",
+                    value: rec.wettestMonth.map { "\(num($0.value, 0)) мм" } ?? "—",
+                    note: rec.wettestMonth.map { "\(shortMonths[$0.month - 1].lowercased()) \(String($0.year))" },
+                    action: rec.wettestMonth.map { wm in
+                        { withAnimation(.smooth) { year = wm.year; selectedMonth = wm.month; selectedDayOfYear = nil } }
+                    }
+                )
+                MetricBubble(
+                    label: "сухой месяц",
+                    value: rec.driestMonth.map { "\(num($0.value)) мм" } ?? "—",
+                    note: rec.driestMonth.map { "\(shortMonths[$0.month - 1].lowercased()) \(String($0.year))" },
+                    action: rec.driestMonth.map { dm in
+                        { withAnimation(.smooth) { year = dm.year; selectedMonth = dm.month; selectedDayOfYear = nil } }
+                    }
+                )
+            }
+            MetricBubble(
+                label: "максимум за сутки",
+                value: rec.maxPrecipDay.map { "\(num($0.value)) мм" } ?? "—",
+                note: rec.maxPrecipDay.flatMap { $0.value > 0.04 ? "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" : nil },
+                action: rec.maxPrecipDay.flatMap { pd in
+                    guard pd.value > 0.04 else { return nil }
+                    return {
+                        if let openMonth {
+                            openMonth(pd.year, pd.month, pd.day)
+                        } else {
+                            withAnimation(.smooth) { year = pd.year; selectedMonth = pd.month; selectedDayOfYear = nil }
+                        }
+                    }
+                }
+            )
         }
     }
 }

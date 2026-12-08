@@ -106,6 +106,7 @@ struct ArchiveDayHours {
 struct MonthTarget: Equatable, Hashable {
     let year: Int
     let month: Int
+    var day: Int? = nil
 }
 
 struct ArchiveDayTarget: Identifiable, Equatable, Hashable {
@@ -118,6 +119,60 @@ struct ArchiveDayTarget: Identifiable, Equatable, Hashable {
 struct CityNorms: Codable {
     let temp: [String: Double]
     let monthPrecip: [Int: Double]
+}
+
+struct RecordDay: Codable, Equatable {
+    let value: Double
+    let year: Int
+    let month: Int
+    let day: Int
+
+    var target: ArchiveDayTarget {
+        ArchiveDayTarget(year: year, month: month, day: day)
+    }
+}
+
+struct RecordMonth: Codable, Equatable {
+    let value: Double
+    let year: Int
+    let month: Int
+}
+
+struct RecordYear: Codable, Equatable {
+    let value: Double
+    let year: Int
+}
+
+struct MonthClimateRecords: Codable, Equatable {
+    var minTempDay: RecordDay?
+    var maxTempDay: RecordDay?
+    var coldestMonth: RecordYear?
+    var warmestMonth: RecordYear?
+    var maxPrecipDay: RecordDay?
+    var wettestMonth: RecordYear?
+    var driestMonth: RecordYear?
+}
+
+struct AllTimeClimateRecords: Codable, Equatable {
+    var startYear: Int
+    var endYear: Int
+    var minTempDay: RecordDay?
+    var maxTempDay: RecordDay?
+    var coldestYear: RecordYear?
+    var warmestYear: RecordYear?
+    var maxPrecipDay: RecordDay?
+    var wettestMonth: RecordMonth?
+    var driestMonth: RecordMonth?
+    var wettestYear: RecordYear?
+    var driestYear: RecordYear?
+}
+
+struct CityClimate: Codable {
+    let updatedAt: Date
+    let throughDate: String
+    let norms: CityNorms
+    let monthRecords: [Int: MonthClimateRecords]
+    let allTime: AllTimeClimateRecords
 }
 
 private struct DailyResponse: Decodable {
@@ -154,13 +209,15 @@ final class MonitorStore: ObservableObject {
     @Published var dayHours: [String: ArchiveDayHours] = [:]
     @Published var requestedMonth: [Int: MonthTarget] = [:]
     @Published private(set) var loadingKeys: Set<String> = []
+    @Published private(set) var climates: [Int: CityClimate] = [:]
+    @Published private(set) var loadingClimateCities: Set<Int> = []
 
     var loading: Bool { !loadingKeys.isEmpty }
 
     private var norms: [Int: CityNorms] = [:]
     private var loadedYearsAt: [String: Date] = [:]
     private var yearTasks: [String: Task<Void, Never>] = [:]
-    private var normTasks: [Int: Task<CityNorms?, Never>] = [:]
+    private var climateTasks: [Int: Task<CityClimate?, Never>] = [:]
 
     func key(_ city: City, _ year: Int, _ month: Int) -> String { "\(city.id)-\(year)-\(month)" }
     func yearKey(_ city: City, _ year: Int) -> String { "\(city.id)-\(year)" }
@@ -172,17 +229,117 @@ final class MonitorStore: ObservableObject {
         loadingKeys.contains(yearKey(city, year))
     }
 
+    func isClimateLoading(_ city: City) -> Bool {
+        loadingClimateCities.contains(city.id)
+    }
+
+    private func hydrateCachedNorms(_ city: City) -> CityNorms? {
+        if let c = climates[city.id] {
+            norms[city.id] = c.norms
+            return c.norms
+        }
+        if let data = UserDefaults.standard.data(forKey: "climate1-\(city.id)"),
+           let c = try? JSONDecoder().decode(CityClimate.self, from: data),
+           !c.norms.temp.isEmpty, !c.monthRecords.isEmpty {
+            climates[city.id] = c
+            norms[city.id] = c.norms
+            return c.norms
+        }
+        if let n = norms[city.id] { return n }
+        if let data = UserDefaults.standard.data(forKey: "norm2-\(city.id)"),
+           let n = try? JSONDecoder().decode(CityNorms.self, from: data),
+           !n.temp.isEmpty {
+            norms[city.id] = n
+            return n
+        }
+        return nil
+    }
+
     func normValue(city: City, month: Int, day: Int) -> Double? {
-        norms[city.id]?.temp[String(format: "%02d-%02d", month, day)]
+        let n = norms[city.id] ?? hydrateCachedNorms(city)
+        return n?.temp[String(format: "%02d-%02d", month, day)]
     }
 
     func precipNorm(city: City, month: Int) -> Double? {
-        norms[city.id]?.monthPrecip[month]
+        let n = norms[city.id] ?? hydrateCachedNorms(city)
+        return n?.monthPrecip[month]
     }
 
     func yearPrecipNorm(city: City) -> Double? {
-        guard let mp = norms[city.id]?.monthPrecip, !mp.isEmpty else { return nil }
+        let n = norms[city.id] ?? hydrateCachedNorms(city)
+        guard let mp = n?.monthPrecip, !mp.isEmpty else { return nil }
         return mp.values.reduce(0, +)
+    }
+
+    func ensureClimate(_ city: City) {
+        Task { _ = await loadClimate(city) }
+    }
+
+    func loadClimate(_ city: City, force: Bool = false) async -> CityClimate? {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let cutoffDate = cal.date(byAdding: .day, value: -3, to: cal.startOfDay(for: Date()))!
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let cutoffStr = f.string(from: cutoffDate)
+
+        _ = hydrateCachedNorms(city)
+        if !force, let c = climates[city.id],
+           (c.throughDate >= cutoffStr || Date().timeIntervalSince(c.updatedAt) < 43200) {
+            return c
+        }
+        if let inflight = climateTasks[city.id] {
+            return await inflight.value
+        }
+
+        let task = Task<CityClimate?, Never> { @MainActor in
+            loadingClimateCities.insert(city.id)
+            defer {
+                loadingClimateCities.remove(city.id)
+                climateTasks[city.id] = nil
+            }
+            guard let built = await Self.fetchClimate(city: city, endDate: cutoffStr) else {
+                return climates[city.id]
+            }
+            climates[city.id] = built
+            norms[city.id] = built.norms
+            if let encoded = try? JSONEncoder().encode(built) {
+                UserDefaults.standard.set(encoded, forKey: "climate1-\(city.id)")
+            }
+            if let encodedNorm = try? JSONEncoder().encode(built.norms) {
+                UserDefaults.standard.set(encodedNorm, forKey: "norm2-\(city.id)")
+            }
+            applyNormsToLoaded(city: city, tempNorm: built.norms.temp)
+            return built
+        }
+        climateTasks[city.id] = task
+        return await task.value
+    }
+
+    private func applyNormsToLoaded(city: City, tempNorm: [String: Double]) {
+        let prefix = "\(city.id)-"
+        let loadedYears = years.keys.compactMap { k -> Int? in
+            guard k.hasPrefix(prefix) else { return nil }
+            return Int(k.dropFirst(prefix.count))
+        }
+        for y in loadedYears {
+            let yk = yearKey(city, y)
+            guard var allMonths = years[yk], allMonths.count == 12 else { continue }
+            for m in 1...12 {
+                var rows = allMonths[m - 1]
+                for d in 1...rows.count {
+                    let mdKey = String(format: "%02d-%02d", m, d)
+                    if rows[d - 1].norm == nil {
+                        rows[d - 1].norm = tempNorm[mdKey]
+                    }
+                }
+                allMonths[m - 1] = rows
+                months[key(city, y, m)] = rows
+            }
+            years[yk] = allMonths
+        }
     }
 
     func load(city: City, year: Int, month: Int, force: Bool = false) async {
@@ -196,9 +353,12 @@ final class MonitorStore: ObservableObject {
         cal.timeZone = TimeZone(identifier: "UTC")!
         let curYear = cal.component(.year, from: Date())
 
+        let cachedNorm = hydrateCachedNorms(city)
+        ensureClimate(city)
+
         if !force, let loaded = loadedYearsAt[yk], months[key(city, year, 1)] != nil {
             let ttl: TimeInterval = (year >= curYear) ? 600 : 86400
-            if Date().timeIntervalSince(loaded) < ttl, norms[city.id] != nil { return }
+            if Date().timeIntervalSince(loaded) < ttl, cachedNorm != nil { return }
         }
 
         if let existing = yearTasks[yk] {
@@ -213,7 +373,7 @@ final class MonitorStore: ObservableObject {
                 yearTasks[yk] = nil
             }
 
-            let norm = (await loadNorm(city))?.temp ?? [:]
+            let norm = hydrateCachedNorms(city)?.temp ?? [:]
             let f = DateFormatter()
             f.dateFormat = "yyyy-MM-dd"
             f.timeZone = TimeZone(identifier: "UTC")
@@ -337,8 +497,16 @@ final class MonitorStore: ObservableObject {
             guard k.hasPrefix(prefix) else { return nil }
             return Int(k.dropFirst(prefix.count))
         }
-        for y in activeYears {
-            await loadYear(city: city, year: y, force: true)
+        if climates[city.id] == nil {
+            async let climateLoad = loadClimate(city, force: true)
+            for y in activeYears {
+                await loadYear(city: city, year: y, force: true)
+            }
+            _ = await climateLoad
+        } else {
+            for y in activeYears {
+                await loadYear(city: city, year: y, force: true)
+            }
         }
     }
 
@@ -347,7 +515,8 @@ final class MonitorStore: ObservableObject {
         let dk = dayKey(city, year, month, day)
         if let cached = dayHours[dk] { return cached }
 
-        let normMap = (await loadNorm(city))?.temp
+        let normMap = hydrateCachedNorms(city)?.temp
+        if climates[city.id] == nil { ensureClimate(city) }
         let dayNorm = normMap?[String(format: "%02d-%02d", month, day)]
         let dateStr = String(format: "%04d-%02d-%02d", year, month, day)
 
@@ -385,16 +554,155 @@ final class MonitorStore: ObservableObject {
         return result
     }
 
-    nonisolated private static func getData(_ url: URL?) async -> Data? {
+    func monthRecords(city: City, month: Int) -> (records: MonthClimateRecords, startYear: Int, endYear: Int)? {
+        guard let climate = climates[city.id], var rec = climate.monthRecords[month] else { return nil }
+        let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let todayY = today.year ?? 2026
+        let todayM = today.month ?? 1
+        let todayD = today.day ?? 1
+        let todayYMD = todayY * 10000 + todayM * 100 + todayD
+        let thru = Self.parseYMD(climate.throughDate)
+        let thruYMD = thru.map { $0.year * 10000 + $0.month * 100 + $0.day } ?? 0
+        let thruYear = thru?.year ?? climate.allTime.endYear
+        var endYear = climate.allTime.endYear
+
+        if todayY >= thruYear {
+            for y in thruYear...todayY {
+                guard let allMonths = years[yearKey(city, y)], allMonths.count == 12 else { continue }
+                let days = allMonths[month - 1]
+                var tempSum = 0.0
+                var tempCount = 0
+                var precipSum = 0.0
+                var precipCount = 0
+                for (idx, st) in days.enumerated() {
+                    let d = idx + 1
+                    let ymd = y * 10000 + month * 100 + d
+                    guard ymd <= todayYMD else { continue }
+                    if st.hasData { endYear = max(endYear, y) }
+                    if let mn = st.mean { tempSum += mn; tempCount += 1 }
+                    if let pr = st.precip { precipSum += pr; precipCount += 1 }
+                    if ymd > thruYMD {
+                        if let lo = st.min ?? st.mean,
+                           rec.minTempDay == nil || lo < rec.minTempDay!.value {
+                            rec.minTempDay = RecordDay(value: lo, year: y, month: month, day: d)
+                        }
+                        if let hi = st.max ?? st.mean,
+                           rec.maxTempDay == nil || hi > rec.maxTempDay!.value {
+                            rec.maxTempDay = RecordDay(value: hi, year: y, month: month, day: d)
+                        }
+                        if let pr = st.precip,
+                           rec.maxPrecipDay == nil || pr > rec.maxPrecipDay!.value {
+                            rec.maxPrecipDay = RecordDay(value: pr, year: y, month: month, day: d)
+                        }
+                    }
+                }
+                if precipCount > 0, rec.wettestMonth == nil || precipSum > rec.wettestMonth!.value {
+                    rec.wettestMonth = RecordYear(value: precipSum, year: y)
+                }
+                let isCompleteMonth = (y * 100 + month) < (todayY * 100 + todayM)
+                let expectedDays = Self.daysInMonth(year: y, month: month)
+                if isCompleteMonth {
+                    if tempCount >= expectedDays {
+                        let mMean = tempSum / Double(tempCount)
+                        if rec.coldestMonth == nil || mMean < rec.coldestMonth!.value {
+                            rec.coldestMonth = RecordYear(value: mMean, year: y)
+                        }
+                        if rec.warmestMonth == nil || mMean > rec.warmestMonth!.value {
+                            rec.warmestMonth = RecordYear(value: mMean, year: y)
+                        }
+                    }
+                    if precipCount >= expectedDays,
+                       rec.driestMonth == nil || precipSum < rec.driestMonth!.value {
+                        rec.driestMonth = RecordYear(value: precipSum, year: y)
+                    }
+                }
+            }
+        }
+        return (rec, climate.allTime.startYear, max(endYear, todayY))
+    }
+
+    func allTimeRecords(city: City) -> AllTimeClimateRecords? {
+        guard let climate = climates[city.id] else { return nil }
+        var rec = climate.allTime
+        let today = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let todayY = today.year ?? 2026
+        let todayM = today.month ?? 1
+        let todayD = today.day ?? 1
+        let todayYMD = todayY * 10000 + todayM * 100 + todayD
+        let thru = Self.parseYMD(climate.throughDate)
+        let thruYMD = thru.map { $0.year * 10000 + $0.month * 100 + $0.day } ?? 0
+        let thruYear = thru?.year ?? rec.endYear
+
+        if todayY >= thruYear {
+            for y in thruYear...todayY {
+                guard let allMonths = years[yearKey(city, y)], allMonths.count == 12 else { continue }
+                var yearPrecip = 0.0
+                var yearPrecipDays = 0
+                for m in 1...12 {
+                    let days = allMonths[m - 1]
+                    var monthPrecip = 0.0
+                    var monthPrecipDays = 0
+                    for (idx, st) in days.enumerated() {
+                        let d = idx + 1
+                        let ymd = y * 10000 + m * 100 + d
+                        guard ymd <= todayYMD else { continue }
+                        if st.hasData { rec.endYear = max(rec.endYear, y) }
+                        if let pr = st.precip {
+                            monthPrecip += pr
+                            monthPrecipDays += 1
+                            yearPrecip += pr
+                            yearPrecipDays += 1
+                        }
+                        if ymd > thruYMD {
+                            if let lo = st.min ?? st.mean,
+                               rec.minTempDay == nil || lo < rec.minTempDay!.value {
+                                rec.minTempDay = RecordDay(value: lo, year: y, month: m, day: d)
+                            }
+                            if let hi = st.max ?? st.mean,
+                               rec.maxTempDay == nil || hi > rec.maxTempDay!.value {
+                                rec.maxTempDay = RecordDay(value: hi, year: y, month: m, day: d)
+                            }
+                            if let pr = st.precip,
+                               rec.maxPrecipDay == nil || pr > rec.maxPrecipDay!.value {
+                                rec.maxPrecipDay = RecordDay(value: pr, year: y, month: m, day: d)
+                            }
+                        }
+                    }
+                    if monthPrecipDays > 0,
+                       rec.wettestMonth == nil || monthPrecip > rec.wettestMonth!.value {
+                        rec.wettestMonth = RecordMonth(value: monthPrecip, year: y, month: m)
+                    }
+                    let isCompleteMonth = (y * 100 + m) < (todayY * 100 + todayM)
+                    if isCompleteMonth && monthPrecipDays >= Self.daysInMonth(year: y, month: m),
+                       rec.driestMonth == nil || monthPrecip < rec.driestMonth!.value {
+                        rec.driestMonth = RecordMonth(value: monthPrecip, year: y, month: m)
+                    }
+                }
+                if yearPrecipDays > 0,
+                   rec.wettestYear == nil || yearPrecip > rec.wettestYear!.value {
+                    rec.wettestYear = RecordYear(value: yearPrecip, year: y)
+                }
+            }
+        }
+        rec.endYear = max(rec.endYear, todayY)
+        return rec
+    }
+
+    nonisolated private static func getData(_ url: URL?, timeout: TimeInterval = 15) async -> Data? {
         guard let url else { return nil }
         for attempt in 0..<2 {
             var req = URLRequest(url: url)
-            req.timeoutInterval = 15
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true {
-                return data
+            req.timeoutInterval = timeout
+            if let (data, resp) = try? await URLSession.shared.data(for: req) {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                if (200..<300).contains(code) {
+                    return data
+                }
+                if code == 429 || (400..<500).contains(code) {
+                    return nil
+                }
             }
-            if attempt == 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 900_000_000) }
         }
         return nil
     }
@@ -430,60 +738,238 @@ final class MonitorStore: ObservableObject {
         return (temp, feels)
     }
 
-    private func loadNorm(_ city: City) async -> CityNorms? {
-        if let n = norms[city.id] { return n }
-        let cacheKey = "norm2-\(city.id)"
-        if let data = UserDefaults.standard.data(forKey: cacheKey),
-           let n = try? JSONDecoder().decode(CityNorms.self, from: data),
-           !n.temp.isEmpty, !n.monthPrecip.isEmpty {
-            norms[city.id] = n
-            return n
+    nonisolated private static func parseYMD(_ s: String) -> (year: Int, month: Int, day: Int)? {
+        let u = Array(s.utf8)
+        guard u.count >= 10, u[4] == 45, u[7] == 45 else { return nil }
+        func digit(_ i: Int) -> Int? {
+            let v = Int(u[i]) - 48
+            return (0...9).contains(v) ? v : nil
         }
-        if let inflight = normTasks[city.id] {
-            return await inflight.value
+        guard let y1 = digit(0), let y2 = digit(1), let y3 = digit(2), let y4 = digit(3),
+              let m1 = digit(5), let m2 = digit(6),
+              let d1 = digit(8), let d2 = digit(9) else { return nil }
+        let y = y1 * 1000 + y2 * 100 + y3 * 10 + y4
+        let m = m1 * 10 + m2
+        let d = d1 * 10 + d2
+        guard (1...12).contains(m), (1...31).contains(d) else { return nil }
+        return (y, m, d)
+    }
+
+    nonisolated private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2:
+            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            return leap ? 29 : 28
+        default: return 30
         }
-        let task = Task<CityNorms?, Never> { @MainActor in
-            defer { normTasks[city.id] = nil }
-            var c = URLComponents(string: "https://archive-api.open-meteo.com/v1/archive")!
-            c.queryItems = [
-                .init(name: "latitude", value: String(city.latitude)),
-                .init(name: "longitude", value: String(city.longitude)),
-                .init(name: "start_date", value: "1991-01-01"),
-                .init(name: "end_date", value: "2020-12-31"),
-                .init(name: "daily", value: "temperature_2m_mean,precipitation_sum"),
-                .init(name: "timezone", value: "auto")
-            ]
-            guard let data = await Self.getData(c.url),
-                  let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else { return nil }
-            var tempSums: [String: (Double, Int)] = [:]
-            var ymPrecip: [String: Double] = [:]
-            for (i, day) in r.daily.time.enumerated() {
-                if let v = optAt(r.daily.temperature_2m_mean, i) {
-                    let md = String(day.dropFirst(5))
-                    let old = tempSums[md] ?? (0, 0)
-                    tempSums[md] = (old.0 + v, old.1 + 1)
+    }
+
+    nonisolated private static func daysInYear(_ year: Int) -> Int {
+        ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) ? 366 : 365
+    }
+
+    nonisolated private static func fetchClimate(city: City, endDate: String) async -> CityClimate? {
+        var c = URLComponents(string: "https://archive-api.open-meteo.com/v1/archive")!
+        c.queryItems = [
+            .init(name: "latitude", value: String(city.latitude)),
+            .init(name: "longitude", value: String(city.longitude)),
+            .init(name: "start_date", value: "1950-01-01"),
+            .init(name: "end_date", value: endDate),
+            .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum"),
+            .init(name: "timezone", value: "auto")
+        ]
+        guard let data = await getData(c.url, timeout: 30),
+              let r = try? JSONDecoder().decode(DailyResponse.self, from: data) else { return nil }
+        return buildClimate(from: r, endDate: endDate)
+    }
+
+    nonisolated private static func buildClimate(from r: DailyResponse, endDate: String) -> CityClimate? {
+        var normTempSums: [String: (Double, Int)] = [:]
+        var normMonthPrecip: [Int: Double] = [:]
+
+        var monthBuckets: [Int: (tempSum: Double, tempCount: Int, precipSum: Double, precipCount: Int)] = [:]
+        var yearBuckets: [Int: (tempSum: Double, tempCount: Int, precipSum: Double, precipCount: Int)] = [:]
+
+        var monthRecords: [Int: MonthClimateRecords] = [:]
+        var allMinTemp: RecordDay?
+        var allMaxTemp: RecordDay?
+        var allMaxPrecip: RecordDay?
+        var startYear = Int.max
+        var endYear = 0
+        var lastDate = endDate
+
+        for (i, dayStr) in r.daily.time.enumerated() {
+            guard dayStr <= endDate, let ymd = parseYMD(dayStr) else { continue }
+            let y = ymd.year, m = ymd.month, d = ymd.day
+            let lo = optAt(r.daily.temperature_2m_min, i)
+            let hi = optAt(r.daily.temperature_2m_max, i)
+            let rawMean = optAt(r.daily.temperature_2m_mean, i)
+            let mn = rawMean ?? ((lo != nil && hi != nil) ? (lo! + hi!) / 2 : nil)
+            let pr = optAt(r.daily.precipitation_sum, i)
+
+            if lo != nil || hi != nil || mn != nil || pr != nil {
+                startYear = min(startYear, y)
+                endYear = max(endYear, y)
+                lastDate = dayStr
+            }
+
+            let mdKey = String(format: "%02d-%02d", m, d)
+            let ymKey = y * 100 + m
+            var mr = monthRecords[m] ?? MonthClimateRecords()
+
+            if let dayLow = lo ?? mn {
+                if mr.minTempDay == nil || dayLow < mr.minTempDay!.value {
+                    mr.minTempDay = RecordDay(value: dayLow, year: y, month: m, day: d)
                 }
-                if let p = optAt(r.daily.precipitation_sum, i) {
-                    let ym = String(day.prefix(7))
-                    ymPrecip[ym, default: 0] += p
+                if allMinTemp == nil || dayLow < allMinTemp!.value {
+                    allMinTemp = RecordDay(value: dayLow, year: y, month: m, day: d)
                 }
             }
-            guard !tempSums.isEmpty else { return nil }
-            let tempResult = tempSums.mapValues { $0.0 / Double($0.1) }
-            var mSums: [Int: (Double, Int)] = [:]
-            for (ym, total) in ymPrecip {
-                if let m = Int(ym.suffix(2)), (1...12).contains(m) {
-                    let old = mSums[m] ?? (0, 0)
-                    mSums[m] = (old.0 + total, old.1 + 1)
+            if let dayHigh = hi ?? mn {
+                if mr.maxTempDay == nil || dayHigh > mr.maxTempDay!.value {
+                    mr.maxTempDay = RecordDay(value: dayHigh, year: y, month: m, day: d)
+                }
+                if allMaxTemp == nil || dayHigh > allMaxTemp!.value {
+                    allMaxTemp = RecordDay(value: dayHigh, year: y, month: m, day: d)
                 }
             }
-            let precipResult = mSums.mapValues { $0.0 / Double($0.1) }
-            let result = CityNorms(temp: tempResult, monthPrecip: precipResult)
-            norms[city.id] = result
-            UserDefaults.standard.set(try? JSONEncoder().encode(result), forKey: cacheKey)
-            return result
+            if let pr {
+                if mr.maxPrecipDay == nil || pr > mr.maxPrecipDay!.value {
+                    mr.maxPrecipDay = RecordDay(value: pr, year: y, month: m, day: d)
+                }
+                if allMaxPrecip == nil || pr > allMaxPrecip!.value {
+                    allMaxPrecip = RecordDay(value: pr, year: y, month: m, day: d)
+                }
+                var mb = monthBuckets[ymKey] ?? (0, 0, 0, 0)
+                mb.precipSum += pr
+                mb.precipCount += 1
+                monthBuckets[ymKey] = mb
+
+                var yb = yearBuckets[y] ?? (0, 0, 0, 0)
+                yb.precipSum += pr
+                yb.precipCount += 1
+                yearBuckets[y] = yb
+
+                if (1991...2020).contains(y) {
+                    normMonthPrecip[ymKey, default: 0] += pr
+                }
+            }
+            if let mn {
+                var mb = monthBuckets[ymKey] ?? (0, 0, 0, 0)
+                mb.tempSum += mn
+                mb.tempCount += 1
+                monthBuckets[ymKey] = mb
+
+                var yb = yearBuckets[y] ?? (0, 0, 0, 0)
+                yb.tempSum += mn
+                yb.tempCount += 1
+                yearBuckets[y] = yb
+
+                if (1991...2020).contains(y) {
+                    let old = normTempSums[mdKey] ?? (0, 0)
+                    normTempSums[mdKey] = (old.0 + mn, old.1 + 1)
+                }
+            }
+            monthRecords[m] = mr
         }
-        normTasks[city.id] = task
-        return await task.value
+
+        guard !normTempSums.isEmpty, endYear >= 1950 else { return nil }
+
+        let tempNormResult = normTempSums.mapValues { $0.0 / Double($0.1) }
+        var mNormSums: [Int: (Double, Int)] = [:]
+        for (ym, total) in normMonthPrecip {
+            let m = ym % 100
+            if (1...12).contains(m) {
+                let old = mNormSums[m] ?? (0, 0)
+                mNormSums[m] = (old.0 + total, old.1 + 1)
+            }
+        }
+        let precipNormResult = mNormSums.mapValues { $0.0 / Double($0.1) }
+
+        var allWettestMonth: RecordMonth?
+        var allDriestMonth: RecordMonth?
+        for (ym, b) in monthBuckets {
+            let y = ym / 100
+            let m = ym % 100
+            let expected = daysInMonth(year: y, month: m)
+            var mr = monthRecords[m] ?? MonthClimateRecords()
+
+            if b.tempCount >= expected {
+                let mMean = b.tempSum / Double(b.tempCount)
+                if mr.coldestMonth == nil || mMean < mr.coldestMonth!.value {
+                    mr.coldestMonth = RecordYear(value: mMean, year: y)
+                }
+                if mr.warmestMonth == nil || mMean > mr.warmestMonth!.value {
+                    mr.warmestMonth = RecordYear(value: mMean, year: y)
+                }
+            }
+            if b.precipCount > 0 {
+                if mr.wettestMonth == nil || b.precipSum > mr.wettestMonth!.value {
+                    mr.wettestMonth = RecordYear(value: b.precipSum, year: y)
+                }
+                if allWettestMonth == nil || b.precipSum > allWettestMonth!.value {
+                    allWettestMonth = RecordMonth(value: b.precipSum, year: y, month: m)
+                }
+                if b.precipCount >= expected {
+                    if mr.driestMonth == nil || b.precipSum < mr.driestMonth!.value {
+                        mr.driestMonth = RecordYear(value: b.precipSum, year: y)
+                    }
+                    if allDriestMonth == nil || b.precipSum < allDriestMonth!.value {
+                        allDriestMonth = RecordMonth(value: b.precipSum, year: y, month: m)
+                    }
+                }
+            }
+            monthRecords[m] = mr
+        }
+
+        var coldestYear: RecordYear?
+        var warmestYear: RecordYear?
+        var wettestYear: RecordYear?
+        var driestYear: RecordYear?
+        for (y, b) in yearBuckets {
+            let expected = daysInYear(y)
+            if b.tempCount >= expected {
+                let yMean = b.tempSum / Double(b.tempCount)
+                if coldestYear == nil || yMean < coldestYear!.value {
+                    coldestYear = RecordYear(value: yMean, year: y)
+                }
+                if warmestYear == nil || yMean > warmestYear!.value {
+                    warmestYear = RecordYear(value: yMean, year: y)
+                }
+            }
+            if b.precipCount > 0 {
+                if wettestYear == nil || b.precipSum > wettestYear!.value {
+                    wettestYear = RecordYear(value: b.precipSum, year: y)
+                }
+                if b.precipCount >= expected {
+                    if driestYear == nil || b.precipSum < driestYear!.value {
+                        driestYear = RecordYear(value: b.precipSum, year: y)
+                    }
+                }
+            }
+        }
+
+        let allTime = AllTimeClimateRecords(
+            startYear: min(startYear, endYear),
+            endYear: endYear,
+            minTempDay: allMinTemp,
+            maxTempDay: allMaxTemp,
+            coldestYear: coldestYear,
+            warmestYear: warmestYear,
+            maxPrecipDay: allMaxPrecip,
+            wettestMonth: allWettestMonth,
+            driestMonth: allDriestMonth,
+            wettestYear: wettestYear,
+            driestYear: driestYear
+        )
+        return CityClimate(
+            updatedAt: Date(),
+            throughDate: lastDate,
+            norms: CityNorms(temp: tempNormResult, monthPrecip: precipNormResult),
+            monthRecords: monthRecords,
+            allTime: allTime
+        )
     }
 }
