@@ -13,6 +13,7 @@ struct ContentView: View {
     @EnvironmentObject var store: WeatherStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var themeID = "auto"
+    @AppStorage("glassOpacity") private var glassOpacity = 0.72
     @State private var page: PageID?
     @State private var showCities = false
     @State private var showSettings = false
@@ -34,6 +35,7 @@ struct ContentView: View {
     private var palette: Palette {
         let f = store.forecasts[city.id]
         return Palette.make(theme: themeID, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
+            .withOpacity(glassOpacity)
     }
 
     var body: some View {
@@ -86,6 +88,10 @@ struct ContentView: View {
         }
         .onChange(of: themeID) { _, new in
             SharedStore.saveTheme(new)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        .onChange(of: glassOpacity) { _, new in
+            SharedStore.saveGlassOpacity(new)
             WidgetCenter.shared.reloadAllTimelines()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -299,10 +305,19 @@ struct SettingsView: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var themeID = "auto"
+    @AppStorage("glassOpacity") private var glassOpacity = 0.72
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
+    private var transparencyBinding: Binding<Double> {
+        Binding(
+            get: { 1.0 - glassOpacity },
+            set: { glassOpacity = min(1.0, max(0.15, 1.0 - $0)) }
+        )
+    }
+
     var body: some View {
+        let pct = Int(((1.0 - glassOpacity) * 100).rounded())
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -317,6 +332,27 @@ struct SettingsView: View {
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Закрыть")
                 }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Прозрачность").font(.system(size: 15, weight: .heavy))
+                        Spacer()
+                        Text("\(pct)%")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(p.muted)
+                            .contentTransition(.numericText())
+                    }
+                    Slider(value: transparencyBinding, in: 0.0...0.85, step: 0.01)
+                        .tint(p.accent)
+                    HStack(spacing: 8) {
+                        presetChip("Лёгкая 15%", alpha: 0.85)
+                        presetChip("Стекло 35%", alpha: 0.65)
+                        presetChip("Кристалл 65%", alpha: 0.35)
+                    }
+                }
+                .padding(14)
+                .inner(radius: 22)
+
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Palette.themes) { theme in card(theme) }
                 }
@@ -324,10 +360,25 @@ struct SettingsView: View {
             .padding(18)
         }
         .foregroundStyle(p.ink)
-        .background(p.solid.ignoresSafeArea())
+        .sheetGlass()
         .presentationDetents([.medium, .large])
         .presentationCornerRadius(34)
         .sensoryFeedback(.selection, trigger: themeID)
+    }
+
+    private func presetChip(_ title: String, alpha: Double) -> some View {
+        let on = abs(glassOpacity - alpha) < 0.04
+        return Button {
+            withAnimation(.smooth) { glassOpacity = alpha }
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .bold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(on ? p.chip : p.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? p.accent : p.edge, lineWidth: 1))
+        }
+        .buttonStyle(PressStyle())
     }
 
     private func card(_ theme: ThemeOption) -> some View {

@@ -74,6 +74,14 @@ enum SharedStore {
 
     static func theme() -> String { defaults.string(forKey: "widget.theme") ?? "auto" }
 
+    static func saveGlassOpacity(_ value: Double) { defaults.set(value, forKey: "widget.glassOpacity") }
+
+    static func glassOpacity() -> Double {
+        let obj = defaults.object(forKey: "widget.glassOpacity")
+        if let v = obj as? Double { return min(1.0, max(0.15, v)) }
+        return 0.72
+    }
+
     /// Последний удачный ответ: виджет показывает его, если сети нет.
     static func saveForecast(_ data: Data, city: City) {
         defaults.set(data, forKey: "widget.cache.\(city.id)")

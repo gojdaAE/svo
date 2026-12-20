@@ -111,7 +111,7 @@ struct ChartSheet: View {
             .background(DaySwipeHook(flags: flags) { left, startX in swipeDays(left ? -100 : 100, startX: startX) })
         }
         .foregroundStyle(p.ink)
-        .background(p.solid.ignoresSafeArea())
+        .sheetGlass()
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
         .sensoryFeedback(.selection, trigger: day)
         .animation(.smooth(duration: 0.35), value: metric)
@@ -120,8 +120,8 @@ struct ChartSheet: View {
     }
 
     private func content(_ s: Series, hour: Int) -> some View {
-        let main = s.main.first { Int($0.x) == hour }
-        let second = s.second.first { Int($0.x) == hour }
+        let main = s.main.first { abs($0.x - Double(hour)) < 0.01 }
+        let second = s.second.first { abs($0.x - Double(hour)) < 0.01 }
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(format: "%02d:00", hour))
@@ -131,7 +131,11 @@ struct ChartSheet: View {
                     .font(.system(size: 52, weight: .heavy))
                     .contentTransition(.numericText())
                     .animation(.snappy(duration: 0.2), value: hour)
-                if let second {
+                if metric == .sun, let main {
+                    Text(Forecast.sunPhaseName(main.y))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(p.muted)
+                } else if let second {
                     Text("\(s.secondName) \(s.format(second.y))")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(p.muted)
@@ -157,8 +161,36 @@ struct ChartSheet: View {
             .foregroundStyle(p.muted)
 
             facts(s)
+            if metric == .sun {
+                twilightCard
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var twilightCard: some View {
+        let levels: [(title: String, deg: Double)] = [
+            ("Восход / закат (0°)", 0),
+            ("Гражданские (−6°)", -6),
+            ("Навигационные (−12°)", -12),
+            ("Астрономические (−18°)", -18)
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            Label13(text: "Сумерки и фазы солнца")
+            ForEach(levels, id: \.title) { item in
+                let c = forecast.twilightCrossings(day: day, threshold: item.deg, latitude: city.latitude, longitude: city.longitude)
+                HStack {
+                    Text(item.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(p.muted)
+                    Spacer()
+                    Text("\(c.morning ?? "—")  ·  \(c.evening ?? "—")")
+                        .font(.system(size: 13, weight: .heavy))
+                }
+            }
+        }
+        .padding(14)
+        .inner(radius: 22)
     }
 
     // MARK: Жесты
@@ -189,6 +221,17 @@ struct ChartSheet: View {
 
     private func chart(_ s: Series, hour: Int) -> some View {
         Chart {
+            if metric == .sun {
+                RectangleMark(xStart: .value("От", 0.0), xEnd: .value("До", 23.0),
+                              yStart: .value("Низ", -6.0), yEnd: .value("Верх", 0.0))
+                    .foregroundStyle(p.ink.opacity(0.05))
+                RectangleMark(xStart: .value("От", 0.0), xEnd: .value("До", 23.0),
+                              yStart: .value("Низ", -12.0), yEnd: .value("Верх", -6.0))
+                    .foregroundStyle(p.ink.opacity(0.08))
+                RectangleMark(xStart: .value("От", 0.0), xEnd: .value("До", 23.0),
+                              yStart: .value("Низ", -18.0), yEnd: .value("Верх", -12.0))
+                    .foregroundStyle(p.ink.opacity(0.11))
+            }
             ForEach(s.main) { pt in
                 if s.bars {
                     RectangleMark(xStart: .value("Час", pt.x - 0.3), xEnd: .value("Час", pt.x + 0.3),
@@ -212,15 +255,20 @@ struct ChartSheet: View {
                     .lineStyle(StrokeStyle(lineWidth: 2.5, dash: [5, 5]))
                     .interpolationMethod(.monotone)
             }
-            if s.zeroLine {
-                RuleMark(y: .value("Горизонт", 0))
-                    .foregroundStyle(p.ink.opacity(0.45))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            ForEach(s.refLines) { line in
+                RuleMark(y: .value("Уровень", line.y))
+                    .foregroundStyle(line.prominent ? p.ink.opacity(0.5) : p.muted.opacity(0.45))
+                    .lineStyle(StrokeStyle(lineWidth: line.prominent ? 1.5 : 1, dash: line.prominent ? [5, 4] : [3, 4]))
+                    .annotation(position: .top, alignment: .leading, spacing: 2) {
+                        Text(line.label)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(line.prominent ? p.ink.opacity(0.75) : p.muted)
+                    }
             }
             RuleMark(x: .value("Час", Double(hour)))
                 .foregroundStyle(p.ink.opacity(0.35))
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-            if let point = s.main.first(where: { Int($0.x) == hour }) {
+            if let point = s.main.first(where: { abs($0.x - Double(hour)) < 0.01 }) {
                 PointMark(x: .value("Час", point.x), y: .value("Значение", point.y))
                     .symbolSize(420)
                     .foregroundStyle(p.accent.opacity(0.25))
@@ -444,7 +492,7 @@ struct ArchiveDaySheet: View {
             })
         }
         .foregroundStyle(p.ink)
-        .background(p.solid.ignoresSafeArea())
+        .sheetGlass()
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
         .sensoryFeedback(.selection, trigger: dateKey)
         .presentationDetents([.large])

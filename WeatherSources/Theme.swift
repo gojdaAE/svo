@@ -26,14 +26,17 @@ struct ThemeOption: Identifiable {
 struct Palette {
     var bg: [Color]
     var card: Color
+    var cardBase: Color
     var inner: Color
     var chip: Color
+    var chipBase: Color
     var ink: Color
     var muted: Color
     var accent: Color
     var edge: Color
     var shadow: Color
     var solid: Color
+    var glassAlpha: Double = 0.72
     /// Тёмная тема: нужна, чтобы системные элементы (статус-бар, шиты) были светлыми.
     var isDark = false
 
@@ -41,20 +44,24 @@ struct Palette {
 
     private static func light(_ bg: [UInt32], card: UInt32, chip: UInt32, ink: UInt32, muted: UInt32,
                               accent: UInt32, shadow: UInt32, solid: UInt32) -> Palette {
-        Palette(bg: bg.map { Color(hex: $0) },
-                card: Color(hex: card, alpha: 0.82), inner: Color.white.opacity(0.62),
-                chip: Color(hex: chip), ink: Color(hex: ink), muted: Color(hex: muted),
-                accent: Color(hex: accent), edge: Color.white.opacity(0.85),
-                shadow: Color(hex: shadow, alpha: 0.2), solid: Color(hex: solid))
+        let cb = Color(hex: card)
+        let chb = Color(hex: chip)
+        return Palette(bg: bg.map { Color(hex: $0) },
+                       card: cb.opacity(0.82), cardBase: cb, inner: Color.white.opacity(0.62),
+                       chip: chb, chipBase: chb, ink: Color(hex: ink), muted: Color(hex: muted),
+                       accent: Color(hex: accent), edge: Color.white.opacity(0.85),
+                       shadow: Color(hex: shadow, alpha: 0.2), solid: Color(hex: solid), glassAlpha: 0.82)
     }
 
     private static func night(_ bg: [UInt32], card: UInt32, chip: UInt32, ink: UInt32, muted: UInt32,
                               accent: UInt32, solid: UInt32) -> Palette {
-        Palette(bg: bg.map { Color(hex: $0) },
-                card: Color(hex: card, alpha: 0.72), inner: Color.white.opacity(0.08),
-                chip: Color(hex: chip), ink: Color(hex: ink), muted: Color(hex: muted),
-                accent: Color(hex: accent), edge: Color.white.opacity(0.16),
-                shadow: Color.black.opacity(0.45), solid: Color(hex: solid), isDark: true)
+        let cb = Color(hex: card)
+        let chb = Color(hex: chip)
+        return Palette(bg: bg.map { Color(hex: $0) },
+                       card: cb.opacity(0.72), cardBase: cb, inner: Color.white.opacity(0.08),
+                       chip: chb, chipBase: chb, ink: Color(hex: ink), muted: Color(hex: muted),
+                       accent: Color(hex: accent), edge: Color.white.opacity(0.16),
+                       shadow: Color.black.opacity(0.45), solid: Color(hex: solid), glassAlpha: 0.72, isDark: true)
     }
 
     // MARK: Светлые
@@ -102,10 +109,10 @@ struct Palette {
 
     static let dark = Palette(
         bg: [Color(hex: 0x251B42), Color(hex: 0x0E0A18)],
-        card: Color(hex: 0x352956, alpha: 0.72), inner: Color.white.opacity(0.08),
-        chip: Color(hex: 0x46356F), ink: Color(hex: 0xF4EFFF), muted: Color(hex: 0xC3B6E4),
+        card: Color(hex: 0x352956, alpha: 0.72), cardBase: Color(hex: 0x352956), inner: Color.white.opacity(0.08),
+        chip: Color(hex: 0x46356F), chipBase: Color(hex: 0x46356F), ink: Color(hex: 0xF4EFFF), muted: Color(hex: 0xC3B6E4),
         accent: Color(hex: 0xB497FF), edge: Color.white.opacity(0.16),
-        shadow: Color.black.opacity(0.45), solid: Color(hex: 0x1D1630), isDark: true)
+        shadow: Color.black.opacity(0.45), solid: Color(hex: 0x1D1630), glassAlpha: 0.72, isDark: true)
 
     static let forest = Palette.night([0x16352B, 0x08150F], card: 0x21493B, chip: 0x2D5D4B, ink: 0xE9F7F0,
                                       muted: 0xA9CDBD, accent: 0x5FD6A5, solid: 0x10261E)
@@ -218,6 +225,18 @@ struct Palette {
         return .lilac
     }
 
+    /// Применяет настраиваемую плотность/полупрозрачность интерфейса.
+    func withOpacity(_ alpha: Double) -> Palette {
+        let a = min(1.0, max(0.15, alpha))
+        var copy = self
+        copy.glassAlpha = a
+        copy.card = cardBase.opacity(a)
+        copy.inner = Color.white.opacity(isDark ? (0.03 + 0.10 * a) : (0.14 + 0.56 * a))
+        copy.chip = chipBase.opacity(0.35 + 0.65 * a)
+        copy.edge = Color.white.opacity(isDark ? (0.10 + 0.14 * a) : (0.35 + 0.55 * a))
+        return copy
+    }
+
     /// Оттенок для сравнения факта с нормой: холодный (ниже нормы) или тёплый (выше нормы).
     func trendColor(actual: Double?, norm: Double?, threshold: Double = 0.05) -> Color {
         guard let actual, let norm else { return ink }
@@ -251,10 +270,29 @@ struct Glass: ViewModifier {
         content
             .background {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .opacity(p.glassAlpha < 0.92 ? min(1, (1.05 - p.glassAlpha) * 1.1) : 0)
+            }
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(p.card)
                     .shadow(color: p.shadow, radius: 16, y: 8)
             }
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
+    }
+}
+
+struct SheetGlass: ViewModifier {
+    @Environment(\.palette) private var p
+
+    func body(content: Content) -> some View {
+        content
+            .presentationBackground {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Rectangle().fill(p.solid.opacity(max(0.28, p.glassAlpha)))
+                }
+            }
     }
 }
 
@@ -272,6 +310,7 @@ struct Inner: ViewModifier {
 extension View {
     func glass(radius: CGFloat = 34) -> some View { modifier(Glass(radius: radius)) }
     func inner(radius: CGFloat = 24) -> some View { modifier(Inner(radius: radius)) }
+    func sheetGlass() -> some View { modifier(SheetGlass()) }
 }
 
 /// Нажатие с лёгкой пружиной: карточки откликаются на касание.

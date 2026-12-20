@@ -120,6 +120,42 @@ struct Forecast: Codable {
         let sinAlt = min(1, max(-1, a + b * cos(hAngle)))
         return asin(sinAlt) * 180 / .pi
     }
+
+    static func sunPhaseName(_ deg: Double) -> String {
+        if deg >= 6 { return "День" }
+        if deg >= 0 { return "Золотой час" }
+        if deg >= -6 { return "Гражданские сумерки" }
+        if deg >= -12 { return "Навигационные сумерки" }
+        if deg >= -18 { return "Астрономические сумерки" }
+        return "Ночь"
+    }
+
+    func twilightCrossings(day: Int, threshold: Double, latitude: Double, longitude: Double = 0) -> (morning: String?, evening: String?) {
+        let steps = 288
+        let dt = 24.0 / Double(steps)
+        var morning: String?
+        var evening: String?
+        var prev = sunElevation(day: day, hour: 0, latitude: latitude, longitude: longitude)
+        for i in 1...steps {
+            let h = Double(i) * dt
+            let cur = sunElevation(day: day, hour: h, latitude: latitude, longitude: longitude)
+            if prev < threshold && cur >= threshold && morning == nil {
+                let frac = (threshold - prev) / max(1e-6, cur - prev)
+                morning = formatHour((Double(i - 1) + frac) * dt)
+            } else if prev >= threshold && cur < threshold && evening == nil {
+                let frac = (prev - threshold) / max(1e-6, prev - cur)
+                evening = formatHour((Double(i - 1) + frac) * dt)
+            }
+            prev = cur
+        }
+        return (morning, evening)
+    }
+
+    private func formatHour(_ hour: Double) -> String {
+        let mins = Int((hour * 60).rounded()) % 1440
+        let safe = (mins + 1440) % 1440
+        return String(format: "%02d:%02d", safe / 60, safe % 60)
+    }
 }
 
 struct AirResponse: Codable {

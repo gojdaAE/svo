@@ -24,6 +24,13 @@ struct Pt: Identifiable {
     let y: Double
 }
 
+struct RefLine: Identifiable {
+    let id: String
+    let y: Double
+    let label: String
+    let prominent: Bool
+}
+
 struct Series {
     var main: [Pt] = []
     var second: [Pt] = []
@@ -31,6 +38,7 @@ struct Series {
     var hi: Double = 1
     var bars = false
     var zeroLine = false
+    var refLines: [RefLine] = []
     var secondName = ""
     var legend = ""
     var format: (Double) -> String = { String($0) }
@@ -95,16 +103,23 @@ extension Forecast {
             s.format = { num($0, 0) }
             s.legend = "УФ-индекс."
         case .sun:
-            s.main = (0..<24).map { h in
-                let t = Double(h)
-                return Pt(id: h, x: t, y: sunElevation(day: day, hour: t, latitude: latitude, longitude: longitude))
+            s.main = (0..<96).map { k in
+                let t = Double(k) * 0.25
+                return Pt(id: k, x: t, y: sunElevation(day: day, hour: t, latitude: latitude, longitude: longitude))
             }
             let all = s.main.map(\.y)
-            s.lo = min(-5, (all.min() ?? -15) - 4)
-            s.hi = max(5, (all.max() ?? 15) + 4)
+            s.lo = min(-22, (all.min() ?? -20) - 4)
+            s.hi = max(8, (all.max() ?? 15) + 4)
             s.zeroLine = true
+            s.refLines = [
+                RefLine(id: "golden", y: 6, label: "+6° Золотой час", prominent: false),
+                RefLine(id: "horizon", y: 0, label: "0° Горизонт", prominent: true),
+                RefLine(id: "civil", y: -6, label: "−6° Гражд.", prominent: false),
+                RefLine(id: "nautical", y: -12, label: "−12° Навиг.", prominent: false),
+                RefLine(id: "astro", y: -18, label: "−18° Астрон.", prominent: false)
+            ]
             s.format = { deg($0) }
-            s.legend = "Высота солнца относительно горизонта (0° — горизонт, минус — солнце за горизонтом). Восход \(format(daily.sunrise[day], "HH:mm")), закат \(format(daily.sunset[day], "HH:mm"))."
+            s.legend = "Высота солнца и сумерки: +6° золотой час, 0° горизонт, −6° гражданские, −12° навигационные, −18° астрономические."
         case .air:
             s.main = idx.enumerated().compactMap { k, i in
                 guard let v = air[hourly.time[i]] else { return nil }
