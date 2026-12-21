@@ -1263,6 +1263,25 @@ struct WeatherWidgetAmoled: Widget {
     var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetAmoled", name: "Погода · AMOLED", theme: "amoled") }
 }
 
+struct WeatherWidgetEmber: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetEmber", name: "Погода · Костёр", theme: "ember") }
+}
+struct WeatherWidgetCosmos: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetCosmos", name: "Погода · Космос", theme: "cosmos") }
+}
+struct WeatherWidgetAurora: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetAurora", name: "Погода · Северное сияние", theme: "aurora") }
+}
+struct WeatherWidgetTwilight: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetTwilight", name: "Погода · Сумерки", theme: "twilight") }
+}
+struct WeatherWidgetCyber: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetCyber", name: "Погода · Неон", theme: "cyber") }
+}
+struct WeatherWidgetVolcano: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetVolcano", name: "Погода · Вулкан", theme: "volcano") }
+}
+
 struct WeatherDetailWidget: Widget {
     let kind = "WeatherDetailWidget"
 
@@ -1276,18 +1295,42 @@ struct WeatherDetailWidget: Widget {
     }
 }
 
-@main
-struct WeatherWidgetBundle: WidgetBundle {
+struct LightThemedWidgets: WidgetBundle {
     var body: some Widget {
-        WeatherWidgetCustom()
-        WeatherWidget()
         WeatherWidgetLilac()
         WeatherWidgetSky()
         WeatherWidgetSunset()
         WeatherWidgetMint()
+    }
+}
+
+struct DarkThemedWidgets: WidgetBundle {
+    var body: some Widget {
         WeatherWidgetDark()
         WeatherWidgetOcean()
         WeatherWidgetAmoled()
+        WeatherWidgetEmber()
+        WeatherWidgetCosmos()
+    }
+}
+
+struct MoreThemedWidgets: WidgetBundle {
+    var body: some Widget {
+        WeatherWidgetAurora()
+        WeatherWidgetTwilight()
+        WeatherWidgetCyber()
+        WeatherWidgetVolcano()
+    }
+}
+
+@main
+struct WeatherWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        WeatherWidget()
+        LightThemedWidgets()
+        DarkThemedWidgets()
+        MoreThemedWidgets()
+        WeatherWidgetCustom()
         WeatherDetailWidget()
     }
 }
