@@ -29,6 +29,12 @@ struct RefLine: Identifiable {
     let y: Double
     let label: String
     let prominent: Bool
+    /// Короткая подпись для плашки на графике солнца.
+    var short: String = ""
+    /// Цвет линии и плашки (RGB).
+    var color: UInt32 = 0xFFFFFF
+    /// Плашка прижата к правому краю (чтобы подписи не налезали друг на друга).
+    var rightSide = false
 }
 
 struct Series {
@@ -103,23 +109,29 @@ extension Forecast {
             s.format = { num($0, 0) }
             s.legend = "УФ-индекс."
         case .sun:
-            s.main = (0..<96).map { k in
+            // 97 точек с шагом 15 минут: от 00:00 до 24:00 включительно, кривая доходит до правого края.
+            s.main = (0...96).map { k in
                 let t = Double(k) * 0.25
                 return Pt(id: k, x: t, y: sunElevation(day: day, hour: t, latitude: latitude, longitude: longitude))
             }
             let all = s.main.map(\.y)
-            s.lo = min(-22, (all.min() ?? -20) - 4)
-            s.hi = max(8, (all.max() ?? 15) + 4)
+            s.lo = min(-24, (all.min() ?? -20) - 4)
+            s.hi = max(12, (all.max() ?? 15) + 4)
             s.zeroLine = true
             s.refLines = [
-                RefLine(id: "golden", y: 6, label: "+6° Золотой час", prominent: false),
-                RefLine(id: "horizon", y: 0, label: "0° Горизонт", prominent: true),
-                RefLine(id: "civil", y: -6, label: "−6° Гражд.", prominent: false),
-                RefLine(id: "nautical", y: -12, label: "−12° Навиг.", prominent: false),
-                RefLine(id: "astro", y: -18, label: "−18° Астрон.", prominent: false)
+                RefLine(id: "golden", y: 6, label: "+6° Золотой час", prominent: false,
+                        short: "Золотой час · +6°", color: 0xF5B041, rightSide: false),
+                RefLine(id: "horizon", y: 0, label: "0° Горизонт", prominent: true,
+                        short: "Горизонт · 0°", color: 0xFFFFFF, rightSide: true),
+                RefLine(id: "civil", y: -6, label: "−6° Гражданские", prominent: false,
+                        short: "Гражданские · −6°", color: 0x5AB0FF, rightSide: false),
+                RefLine(id: "nautical", y: -12, label: "−12° Навигационные", prominent: false,
+                        short: "Навигационные · −12°", color: 0x758BFD, rightSide: true),
+                RefLine(id: "astro", y: -18, label: "−18° Астрономические", prominent: false,
+                        short: "Астрономические · −18°", color: 0xA37BFF, rightSide: false)
             ]
             s.format = { deg($0) }
-            s.legend = "Высота солнца и сумерки: +6° золотой час, 0° горизонт, −6° гражданские, −12° навигационные, −18° астрономические."
+            s.legend = "Высота солнца над и под горизонтом: +6° золотой час, 0° горизонт, −6° гражданские, −12° навигационные, −18° астрономические сумерки."
         case .air:
             s.main = idx.enumerated().compactMap { k, i in
                 guard let v = air[hourly.time[i]] else { return nil }

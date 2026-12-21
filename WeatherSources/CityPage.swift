@@ -21,12 +21,7 @@ struct CityPage: View {
         ScrollView {
             VStack(spacing: 14) {
                 if tab == 1 {
-                    MonthView(city: city)
-                } else if tab == 2 {
-                    YearView(city: city) { y, m, d in
-                        monitor.requestedMonth[city.id] = MonthTarget(year: y, month: m, day: d)
-                        onSelectTab?(1)
-                    }
+                    ArchiveHub(city: city)
                 } else if let f {
                     hero(f).appear(0)
                     HourlyCard(forecast: f, metric: $hourlyMetric).appear(0.08)
@@ -305,12 +300,12 @@ struct SunArc: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let samples = 48
+            let samples = 96
             let pts: [(hour: Double, deg: Double)] = (0...samples).map { k in
                 let hr = Double(k) * 24 / Double(samples)
                 return (hr, forecast.sunElevation(day: 0, hour: hr, latitude: city.latitude, longitude: city.longitude))
             }
-            let lo = min(-15, (pts.map(\.deg).min() ?? -20) - 3)
+            let lo = min(-22, (pts.map(\.deg).min() ?? -20) - 3)
             let hi = max(15, (pts.map(\.deg).max() ?? 20) + 3)
             let span = max(1, hi - lo)
             let padX: CGFloat = 8
@@ -335,6 +330,14 @@ struct SunArc: View {
             }
 
             ZStack {
+                ForEach([-6.0, -12.0, -18.0], id: \.self) { level in
+                    Path { path in
+                        let ty = padY + usableH * CGFloat(1 - (level - lo) / span)
+                        path.move(to: CGPoint(x: 0, y: ty))
+                        path.addLine(to: CGPoint(x: w, y: ty))
+                    }
+                    .stroke(p.muted.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                }
                 curve
                     .stroke(p.muted.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [3, 5]))
                     .mask(alignment: .top) {

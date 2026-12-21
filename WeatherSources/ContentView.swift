@@ -11,6 +11,7 @@ struct PageID: Hashable {
 
 struct ContentView: View {
     @EnvironmentObject var store: WeatherStore
+    @EnvironmentObject var monitor: MonitorStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
@@ -20,7 +21,7 @@ struct ContentView: View {
     @Namespace private var pill
 
     private var pages: [PageID] {
-        store.cities.flatMap { [PageID(city: $0.id, tab: 0), PageID(city: $0.id, tab: 1), PageID(city: $0.id, tab: 2)] }
+        store.cities.flatMap { [PageID(city: $0.id, tab: 0), PageID(city: $0.id, tab: 1)] }
     }
 
     private var current: PageID {
@@ -78,7 +79,10 @@ struct ContentView: View {
             .preferredColorScheme(pal.isDark ? .dark : .light)
         }
         .onAppear { if page == nil { page = pages.first } }
-        .task(id: city.id) { await store.refreshIfStale(city) }
+        .task(id: city.id) {
+            monitor.ensureClimate(city)
+            await store.refreshIfStale(city)
+        }
         .task(id: store.cities) {
             // Виджет: список городов для выбора, первый город по умолчанию и та же тема.
             SharedStore.saveCities(store.cities)
@@ -170,7 +174,7 @@ struct ContentView: View {
 
     private func switcher(_ palette: Palette) -> some View {
         HStack(spacing: 6) {
-            ForEach(Array(["Прогноз", "Месяц", "Год"].enumerated()), id: \.offset) { i, name in
+            ForEach(Array(["Прогноз", "Архив"].enumerated()), id: \.offset) { i, name in
                 Button {
                     withAnimation(.smooth(duration: 0.45)) { page = PageID(city: city.id, tab: i) }
                 } label: {
@@ -279,6 +283,7 @@ struct CitiesView: View {
                 }
             }
             .tint(.primary)
+            .scrollContentBackground(.hidden)
             .navigationTitle("Города")
             .toolbar { EditButton() }
             .searchable(text: $query, prompt: "Поиск города")
@@ -290,7 +295,9 @@ struct CitiesView: View {
                 results = await store.search(query)
             }
         }
+        .sheetGlass()
         .presentationDetents([.medium, .large])
+        .presentationCornerRadius(34)
     }
 
     private func open(_ city: City) {
@@ -312,7 +319,7 @@ struct SettingsView: View {
     private var transparencyBinding: Binding<Double> {
         Binding(
             get: { 1.0 - glassOpacity },
-            set: { glassOpacity = min(1.0, max(0.15, 1.0 - $0)) }
+            set: { glassOpacity = min(1.0, max(0.08, 1.0 - $0)) }
         )
     }
 
@@ -342,12 +349,13 @@ struct SettingsView: View {
                             .foregroundStyle(p.muted)
                             .contentTransition(.numericText())
                     }
-                    Slider(value: transparencyBinding, in: 0.0...0.85, step: 0.01)
+                    Slider(value: transparencyBinding, in: 0.0...0.92, step: 0.01)
                         .tint(p.accent)
-                    HStack(spacing: 8) {
-                        presetChip("Лёгкая 15%", alpha: 0.85)
-                        presetChip("Стекло 35%", alpha: 0.65)
-                        presetChip("Кристалл 65%", alpha: 0.35)
+                    HStack(spacing: 6) {
+                        presetChip("Плотный", alpha: 0.90)
+                        presetChip("Стекло", alpha: 0.65)
+                        presetChip("Воздух", alpha: 0.40)
+                        presetChip("Кристалл", alpha: 0.15)
                     }
                 }
                 .padding(14)
@@ -359,6 +367,7 @@ struct SettingsView: View {
             }
             .padding(18)
         }
+        .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
         .sheetGlass()
         .presentationDetents([.medium, .large])

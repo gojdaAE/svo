@@ -13,7 +13,7 @@ private struct DayPrecipEntry: Identifiable {
     let value: Double
 }
 
-private struct MetricBubble: View {
+struct MetricBubble: View {
     @Environment(\.palette) private var p
     let label: String
     let value: String
@@ -910,14 +910,30 @@ struct YearView: View {
         .animation(.smooth, value: year)
         .sensoryFeedback(.selection, trigger: selectedMonth)
         .sensoryFeedback(.selection, trigger: selectedDayOfYear)
+        .onAppear { consumeRequestedYear() }
+        .onChange(of: monitor.requestedYear[city.id]) { _, _ in consumeRequestedYear() }
         .onChange(of: year) { _, _ in selectedDayOfYear = nil }
         .task(id: "\(city.id)-\(year)") {
+            consumeRequestedYear()
             await monitor.loadYear(city: city, year: year)
         }
         .sheet(item: $daySheet) { target in
             ArchiveDaySheet(city: city, target: target)
                 .environmentObject(monitor)
                 .environment(\.palette, p)
+        }
+    }
+
+    private func consumeRequestedYear() {
+        guard let req = monitor.requestedYear[city.id] else { return }
+        monitor.requestedYear[city.id] = nil
+        let target = min(now.year, max(1950, req))
+        if year != target {
+            year = target
+            selectedDayOfYear = nil
+            if target == now.year && selectedMonth > now.month {
+                selectedMonth = now.month
+            }
         }
     }
 

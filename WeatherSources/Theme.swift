@@ -227,12 +227,12 @@ struct Palette {
 
     /// Применяет настраиваемую плотность/полупрозрачность интерфейса.
     func withOpacity(_ alpha: Double) -> Palette {
-        let a = min(1.0, max(0.15, alpha))
+        let a = min(1.0, max(0.08, alpha))
         var copy = self
         copy.glassAlpha = a
         copy.card = cardBase.opacity(a)
-        copy.inner = Color.white.opacity(isDark ? (0.03 + 0.10 * a) : (0.14 + 0.56 * a))
-        copy.chip = chipBase.opacity(0.35 + 0.65 * a)
+        copy.inner = Color.white.opacity(isDark ? (0.02 + 0.10 * a) : (0.08 + 0.56 * a))
+        copy.chip = chipBase.opacity(0.18 + 0.82 * a)
         copy.edge = Color.white.opacity(isDark ? (0.10 + 0.14 * a) : (0.35 + 0.55 * a))
         return copy
     }
@@ -286,13 +286,21 @@ struct SheetGlass: ViewModifier {
     @Environment(\.palette) private var p
 
     func body(content: Content) -> some View {
+        let matOpacity = p.glassAlpha < 0.96 ? min(0.95, max(0.10, p.glassAlpha * 1.05)) : 1.0
+        let tintOpacity = p.glassAlpha * (p.isDark ? 0.72 : 0.76)
         content
-            .presentationBackground {
+            .background {
                 ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Rectangle().fill(p.solid.opacity(max(0.28, p.glassAlpha)))
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .opacity(matOpacity)
+                    Rectangle()
+                        .fill(p.cardBase.opacity(tintOpacity))
                 }
+                .ignoresSafeArea()
             }
+            .presentationBackground(.clear)
+            .presentationBackgroundInteraction(.enabled)
     }
 }
 

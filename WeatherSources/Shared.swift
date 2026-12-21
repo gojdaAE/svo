@@ -78,7 +78,7 @@ enum SharedStore {
 
     static func glassOpacity() -> Double {
         let obj = defaults.object(forKey: "widget.glassOpacity")
-        if let v = obj as? Double { return min(1.0, max(0.15, v)) }
+        if let v = obj as? Double { return min(1.0, max(0.08, v)) }
         return 0.72
     }
 

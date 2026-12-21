@@ -41,6 +41,31 @@ struct ChartSheet: View {
         day == 0 ? min(23, forecast.nowIndex % 24) : 12
     }
 
+    /// Час для графика солнца: шаг 15 минут, от 0 до 24.
+    private func sunHour() -> Double {
+        guard let sel = selected else {
+            guard day == 0 else { return 12 }
+            let base = forecast.daily.time.first ?? forecast.current.time
+            let h = Double(forecast.current.time - base) / 3600
+            return min(24, max(0, (h * 4).rounded() / 4))
+        }
+        return min(24, max(0, (sel * 4).rounded() / 4))
+    }
+
+    private func timeLabel(_ x: Double) -> String {
+        metric == .sun ? clockString(x) : String(format: "%02d:00", Int(x))
+    }
+
+    private func twilightColor(_ deg: Double) -> Color {
+        switch deg {
+        case 6: return Color(hex: 0xF5B041)
+        case 0: return p.ink
+        case -6: return Color(hex: 0x5AB0FF)
+        case -12: return Color(hex: 0x758BFD)
+        default: return Color(hex: 0xA37BFF)
+        }
+    }
+
     var body: some View {
         let s = series
         let hour = selected.map { min(23, max(0, Int($0.rounded()))) } ?? defaultHour
@@ -110,9 +135,10 @@ struct ChartSheet: View {
             // а сверху тянется вниз и закрывается само окно (системный жест).
             .background(DaySwipeHook(flags: flags) { left, startX in swipeDays(left ? -100 : 100, startX: startX) })
         }
+        .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
         .sheetGlass()
-        .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
+        .sensoryFeedback(.selection, trigger: Int(((selected ?? Double(hour)) * (metric == .sun ? 4 : 1)).rounded()))
         .sensoryFeedback(.selection, trigger: day)
         .animation(.smooth(duration: 0.35), value: metric)
         .presentationDetents([.large])
@@ -120,17 +146,25 @@ struct ChartSheet: View {
     }
 
     private func content(_ s: Series, hour: Int) -> some View {
-        let main = s.main.first { abs($0.x - Double(hour)) < 0.01 }
-        let second = s.second.first { abs($0.x - Double(hour)) < 0.01 }
+        let isSun = metric == .sun
+        let sunH = sunHour()
+        let readH: Double = isSun ? sunH : Double(hour)
+        let main: Pt?
+        if isSun {
+            main = s.main.min(by: { abs($0.x - readH) < abs($1.x - readH) })
+        } else {
+            main = s.main.first(where: { abs($0.x - readH) < 0.01 })
+        }
+        let second = s.second.first(where: { abs($0.x - readH) < 0.01 })
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "%02d:00", hour))
+                Text(isSun ? clockString(sunH) : String(format: "%02d:00", hour))
                     .font(.system(size: 14))
                     .foregroundStyle(p.muted)
                 Text(main.map { s.format($0.y) } ?? "нет данных")
                     .font(.system(size: 52, weight: .heavy))
                     .contentTransition(.numericText())
-                    .animation(.snappy(duration: 0.2), value: hour)
+                    .animation(.snappy(duration: 0.2), value: readH)
                 if metric == .sun, let main {
                     Text(Forecast.sunPhaseName(main.y))
                         .font(.system(size: 15, weight: .bold))
@@ -149,9 +183,16 @@ struct ChartSheet: View {
                 }
             }
 
-            chart(s, hour: hour)
-                .frame(height: 280)
-                .padding(.top, 22)
+            Group {
+                if isSun {
+                    SunChartView(series: s, hour: sunH, flags: flags) { selected = $0 }
+                        .frame(height: 304)
+                } else {
+                    chart(s, hour: hour)
+                        .frame(height: 280)
+                }
+            }
+            .padding(.top, 22)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(s.legend)
@@ -170,6 +211,7 @@ struct ChartSheet: View {
 
     private var twilightCard: some View {
         let levels: [(title: String, deg: Double)] = [
+            ("Золотой час (+6°)", 6),
             ("Восход / закат (0°)", 0),
             ("Гражданские (−6°)", -6),
             ("Навигационные (−12°)", -12),
@@ -180,9 +222,12 @@ struct ChartSheet: View {
             ForEach(levels, id: \.title) { item in
                 let c = forecast.twilightCrossings(day: day, threshold: item.deg, latitude: city.latitude, longitude: city.longitude)
                 HStack {
-                    Text(item.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(p.muted)
+                    HStack(spacing: 8) {
+                        Circle().fill(twilightColor(item.deg)).frame(width: 8, height: 8)
+                        Text(item.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                    }
                     Spacer()
                     Text("\(c.morning ?? "—")  ·  \(c.evening ?? "—")")
                         .font(.system(size: 13, weight: .heavy))
@@ -319,8 +364,8 @@ struct ChartSheet: View {
         if let lo = s.main.min(by: { $0.y < $1.y }), let hi = s.main.max(by: { $0.y < $1.y }) {
             let avg = s.main.map(\.y).reduce(0, +) / Double(s.main.count)
             HStack(spacing: 8) {
-                factBox("минимум", s.format(lo.y), String(format: "в %02d:00", Int(lo.x)))
-                factBox("максимум", s.format(hi.y), String(format: "в %02d:00", Int(hi.x)))
+                factBox("минимум", s.format(lo.y), "в " + timeLabel(lo.x))
+                factBox("максимум", s.format(hi.y), "в " + timeLabel(hi.x))
                 factBox("среднее", s.format(avg), "за сутки")
             }
         }
@@ -491,6 +536,7 @@ struct ArchiveDaySheet: View {
                 step(left ? 1 : -1)
             })
         }
+        .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
         .sheetGlass()
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
@@ -516,7 +562,7 @@ struct ArchiveDaySheet: View {
                     Text(main.map { deg($0.y) } ?? "—")
                         .font(.system(size: 52, weight: .heavy))
                         .contentTransition(.numericText())
-                        .animation(.snappy(duration: 0.2), value: hour)
+                        .animation(.snappy(duration: 0.2), value: readH)
                     if let second {
                         Text("по ощущениям \(deg(second.y))")
                             .font(.system(size: 15, weight: .bold))
