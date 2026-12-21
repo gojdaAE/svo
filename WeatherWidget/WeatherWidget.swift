@@ -88,6 +88,8 @@ struct WeatherEntry: TimelineEntry {
     /// true — данные только что загружены и `current` актуален; false — берём значения из почасового ряда.
     let live: Bool
     var metric: DetailMetric = .feels
+    /// Фиксированная тема варианта виджета; nil — тема из приложения.
+    var theme: String? = nil
 }
 
 private func at<T>(_ array: [T?], _ i: Int) -> T? {
@@ -138,20 +140,20 @@ enum Loader {
         return nil
     }
 
-    static func timeline(city: City, metric: DetailMetric = .feels) async -> Timeline<WeatherEntry> {
+    static func timeline(city: City, metric: DetailMetric = .feels, theme: String? = nil) async -> Timeline<WeatherEntry> {
         let now = Date()
         guard let result = await forecast(for: city) else {
-            let empty = WeatherEntry(date: now, city: city, forecast: nil, live: false, metric: metric)
+            let empty = WeatherEntry(date: now, city: city, forecast: nil, live: false, metric: metric, theme: theme)
             return Timeline(entries: [empty], policy: .after(now.addingTimeInterval(5 * 60)))
         }
         // Первая запись — «сейчас», дальше по одной на каждый ближайший час:
         // температура и значок в виджете меняются и без новой загрузки.
-        var entries = [WeatherEntry(date: now, city: city, forecast: result.forecast, live: result.fresh, metric: metric)]
+        var entries = [WeatherEntry(date: now, city: city, forecast: result.forecast, live: result.fresh, metric: metric, theme: theme)]
         let hour: TimeInterval = 3600
         let nextHour = Date(timeIntervalSince1970: (now.timeIntervalSince1970 / hour).rounded(.down) * hour + hour)
         for k in 0..<6 {
             entries.append(WeatherEntry(date: nextHour.addingTimeInterval(Double(k) * hour), city: city,
-                                        forecast: result.forecast, live: false, metric: metric))
+                                        forecast: result.forecast, live: false, metric: metric, theme: theme))
         }
         return Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60)))
     }
@@ -163,19 +165,23 @@ enum Loader {
 
 /// Провайдер без AppIntents: не зависит от Bundle ID и переподписи.
 struct StaticProvider: TimelineProvider {
-    func placeholder(in context: Context) -> WeatherEntry { Loader.sampleEntry() }
+    var theme: String? = nil
+
+    func placeholder(in context: Context) -> WeatherEntry {
+        var e = Loader.sampleEntry(); e.theme = theme; return e
+    }
 
     func getSnapshot(in context: Context, completion: @escaping (WeatherEntry) -> Void) {
-        if context.isPreview { completion(Loader.sampleEntry()); return }
+        if context.isPreview { var e = Loader.sampleEntry(); e.theme = theme; completion(e); return }
         Task {
-            let entry = await Loader.timeline(city: Loader.resolve(nil)).entries.first ?? Loader.sampleEntry()
+            let entry = await Loader.timeline(city: Loader.resolve(nil), theme: theme).entries.first ?? Loader.sampleEntry()
             completion(entry)
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<WeatherEntry>) -> Void) {
         Task {
-            completion(await Loader.timeline(city: Loader.resolve(nil)))
+            completion(await Loader.timeline(city: Loader.resolve(nil), theme: theme))
         }
     }
 }
@@ -372,7 +378,7 @@ struct WeatherWidgetView: View {
     var body: some View {
         if let f = entry.forecast {
             let n = Now(f, date: entry.date, live: entry.live)
-            let p = Palette.make(theme: SharedStore.theme(), code: n.code, isDay: n.isDay)
+            let p = Palette.make(theme: entry.theme ?? SharedStore.theme(), code: n.code, isDay: n.isDay)
             let w = WidgetTheme(p: p)
             content(n, w)
                 .environment(\.palette, p)
@@ -439,10 +445,8 @@ struct WeatherWidgetView: View {
             HStack(spacing: 0) {
                 Text("\(num(n.wind, 0)) м/с")
                     .frame(maxWidth: .infinity)
-                Rectangle().fill(w.divider).frame(width: 1, height: 10)
                 Text("\(n.mmHg) мм")
                     .frame(maxWidth: .infinity)
-                Rectangle().fill(w.divider).frame(width: 1, height: 10)
                 Text(thirdMetric)
                     .frame(maxWidth: .infinity)
             }
@@ -1162,6 +1166,37 @@ struct WeatherWidget: Widget {
     }
 }
 
+private func themedConfig(kind: String, name: String, theme: String) -> some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: StaticProvider(theme: theme)) { entry in
+        WeatherWidgetView(entry: entry)
+    }
+    .configurationDisplayName(name)
+    .description("Тот же виджет погоды с фиксированной темой оформления.")
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+}
+
+struct WeatherWidgetLilac: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetLilac", name: "Погода · Сиреневая", theme: "lilac") }
+}
+struct WeatherWidgetSky: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetSky", name: "Погода · Небесная", theme: "sky") }
+}
+struct WeatherWidgetSunset: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetSunset", name: "Погода · Закат", theme: "sunset") }
+}
+struct WeatherWidgetMint: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetMint", name: "Погода · Мятная", theme: "mint") }
+}
+struct WeatherWidgetDark: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetDark", name: "Погода · Тёмная", theme: "dark") }
+}
+struct WeatherWidgetOcean: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetOcean", name: "Погода · Океан", theme: "ocean") }
+}
+struct WeatherWidgetAmoled: Widget {
+    var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetAmoled", name: "Погода · AMOLED", theme: "amoled") }
+}
+
 struct WeatherDetailWidget: Widget {
     let kind = "WeatherDetailWidget"
 
@@ -1179,6 +1214,13 @@ struct WeatherDetailWidget: Widget {
 struct WeatherWidgetBundle: WidgetBundle {
     var body: some Widget {
         WeatherWidget()
+        WeatherWidgetLilac()
+        WeatherWidgetSky()
+        WeatherWidgetSunset()
+        WeatherWidgetMint()
+        WeatherWidgetDark()
+        WeatherWidgetOcean()
+        WeatherWidgetAmoled()
         WeatherDetailWidget()
     }
 }
