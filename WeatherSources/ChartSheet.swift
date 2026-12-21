@@ -562,7 +562,7 @@ struct ArchiveDaySheet: View {
                     Text(main.map { deg($0.y) } ?? "—")
                         .font(.system(size: 52, weight: .heavy))
                         .contentTransition(.numericText())
-                        .animation(.snappy(duration: 0.2), value: readH)
+                        .animation(.snappy(duration: 0.2), value: hour)
                     if let second {
                         Text("по ощущениям \(deg(second.y))")
                             .font(.system(size: 15, weight: .bold))
