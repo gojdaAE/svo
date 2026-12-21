@@ -1295,42 +1295,19 @@ struct WeatherDetailWidget: Widget {
     }
 }
 
-struct LightThemedWidgets: WidgetBundle {
+// WidgetBundleBuilder принимает не больше 10 виджетов.
+@main
+struct WeatherWidgetBundle: WidgetBundle {
     var body: some Widget {
+        WeatherWidget()
         WeatherWidgetLilac()
         WeatherWidgetSky()
-        WeatherWidgetSunset()
-        WeatherWidgetMint()
-    }
-}
-
-struct DarkThemedWidgets: WidgetBundle {
-    var body: some Widget {
         WeatherWidgetDark()
         WeatherWidgetOcean()
         WeatherWidgetAmoled()
         WeatherWidgetEmber()
         WeatherWidgetCosmos()
-    }
-}
-
-struct MoreThemedWidgets: WidgetBundle {
-    var body: some Widget {
         WeatherWidgetAurora()
-        WeatherWidgetTwilight()
-        WeatherWidgetCyber()
-        WeatherWidgetVolcano()
-    }
-}
-
-@main
-struct WeatherWidgetBundle: WidgetBundle {
-    var body: some Widget {
-        WeatherWidget()
-        LightThemedWidgets()
-        DarkThemedWidgets()
-        MoreThemedWidgets()
-        WeatherWidgetCustom()
         WeatherDetailWidget()
     }
 }
