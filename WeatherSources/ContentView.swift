@@ -16,6 +16,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
+    @AppStorage("glassBlur") private var glassBlur = 18.0
     @State private var page: PageID?
     @Namespace private var pill
 
@@ -35,7 +36,7 @@ struct ContentView: View {
     private var palette: Palette {
         let f = store.forecasts[city.id]
         return Palette.make(theme: themeID, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
-            .withOpacity(glassOpacity)
+            .withOpacity(glassOpacity, blur: glassBlur)
     }
 
     var body: some View {
@@ -43,34 +44,42 @@ struct ContentView: View {
         let f = store.forecasts[city.id]
 
         GeometryReader { geo in
+            let modalOpen = modal.active != nil
+            let bgBlur: CGFloat = modalOpen ? CGFloat(glassBlur) : 0
+
             ZStack {
                 SkyBackground(palette: pal, code: f?.current.weather_code ?? 0, isDay: (f?.current.is_day ?? 1) == 1)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(pages, id: \.self) { pg in
-                            if let c = store.cities.first(where: { $0.id == pg.city }) {
-                                CityPage(city: c, tab: pg.tab) { targetTab in
-                                    withAnimation(.smooth(duration: 0.45)) { page = PageID(city: c.id, tab: targetTab) }
+                ZStack {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 0) {
+                            ForEach(pages, id: \.self) { pg in
+                                if let c = store.cities.first(where: { $0.id == pg.city }) {
+                                    CityPage(city: c, tab: pg.tab) { targetTab in
+                                        withAnimation(.smooth(duration: 0.45)) { page = PageID(city: c.id, tab: targetTab) }
+                                    }
+                                    .containerRelativeFrame(.horizontal)
+                                    .id(pg)
                                 }
-                                .containerRelativeFrame(.horizontal)
-                                .id(pg)
                             }
                         }
+                        .scrollTargetLayout()
                     }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $page)
-                .ignoresSafeArea()
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $page)
+                    .ignoresSafeArea()
 
-                // Шапка и точки сами добавляют отступ на вырез/«чёлку» (safeAreaInsets),
-                // поэтому сами игнорируют безопасную зону — иначе отступ считается дважды
-                // и шапка уезжает вниз на контент.
-                topBar(pal, top: geo.safeAreaInsets.top)
-                    .ignoresSafeArea()
-                dots(pal, bottom: geo.safeAreaInsets.bottom)
-                    .ignoresSafeArea()
+                    // Шапка и точки сами добавляют отступ на вырез/«чёлку» (safeAreaInsets),
+                    // поэтому сами игнорируют безопасную зону — иначе отступ считается дважды
+                    // и шапка уезжает вниз на контент.
+                    topBar(pal, top: geo.safeAreaInsets.top)
+                        .ignoresSafeArea()
+                    dots(pal, bottom: geo.safeAreaInsets.bottom)
+                        .ignoresSafeArea()
+                }
+                .blur(radius: bgBlur)
+                .allowsHitTesting(!modalOpen)
+                .animation(.easeOut(duration: 0.24), value: modalOpen)
 
                 if let activeModal = modal.active {
                     GlassModalContainer(topInset: geo.safeAreaInsets.top,
@@ -409,6 +418,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
+    @AppStorage("glassBlur") private var glassBlur = 18.0
     var onClose: (() -> Void)? = nil
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -452,11 +462,24 @@ struct SettingsView: View {
                     }
                     Slider(value: transparencyBinding, in: 0.0...0.92, step: 0.01)
                         .tint(p.accent)
+
+                    HStack {
+                        Text("Размытие фона").font(.system(size: 15, weight: .heavy))
+                        Spacer()
+                        Text("\(Int(glassBlur.rounded())) pt")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(p.muted)
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.top, 4)
+                    Slider(value: $glassBlur, in: 0.0...36.0, step: 1.0)
+                        .tint(p.accent)
+
                     HStack(spacing: 6) {
-                        presetChip("Плотный", alpha: 0.90)
-                        presetChip("Стекло", alpha: 0.65)
-                        presetChip("Воздух", alpha: 0.40)
-                        presetChip("Кристалл", alpha: 0.15)
+                        presetChip("Плотный", alpha: 0.90, blur: 10)
+                        presetChip("Стекло", alpha: 0.65, blur: 18)
+                        presetChip("Воздух", alpha: 0.40, blur: 22)
+                        presetChip("Кристалл", alpha: 0.15, blur: 24)
                     }
                 }
                 .padding(14)
@@ -473,10 +496,13 @@ struct SettingsView: View {
         .sensoryFeedback(.selection, trigger: themeID)
     }
 
-    private func presetChip(_ title: String, alpha: Double) -> some View {
+    private func presetChip(_ title: String, alpha: Double, blur: Double) -> some View {
         let on = abs(glassOpacity - alpha) < 0.04
         return Button {
-            withAnimation(.smooth) { glassOpacity = alpha }
+            withAnimation(.smooth) {
+                glassOpacity = alpha
+                glassBlur = blur
+            }
         } label: {
             Text(title)
                 .font(.system(size: 12, weight: .bold))

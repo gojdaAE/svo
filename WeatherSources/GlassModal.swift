@@ -46,9 +46,10 @@ struct GlassModalContainer<Content: View>: View {
 
     var body: some View {
         let a = p.glassAlpha
-        let blurOpacity = a >= 0.96 ? 0.0 : min(0.72, a * 0.78)
+        let blurFactor = min(1.0, max(0.0, p.glassBlur / 28.0))
+        let matOpacity = a >= 0.96 ? 0.0 : min(0.32, (0.08 + 0.24 * a) * blurFactor)
         let cardAlpha = a * a * 0.25 + a * 0.75
-        let scrimAlpha = 0.10 + 0.28 * a
+        let scrimAlpha = p.isDark ? (0.18 + 0.24 * a) : (0.10 + 0.20 * a)
 
         ZStack(alignment: .bottom) {
             Color.black.opacity(scrimAlpha)
@@ -87,13 +88,18 @@ struct GlassModalContainer<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 ZStack {
-                    if blurOpacity > 0.01 {
+                    if matOpacity > 0.01 {
                         RoundedRectangle(cornerRadius: 34, style: .continuous)
                             .fill(.ultraThinMaterial)
-                            .opacity(blurOpacity)
+                            .opacity(matOpacity)
                     }
                     RoundedRectangle(cornerRadius: 34, style: .continuous)
                         .fill(p.cardBase.opacity(cardAlpha))
+                    // Мягкий верхний стеклянный блик для объёма и читаемости при высокой прозрачности.
+                    LinearGradient(
+                        colors: [Color.white.opacity(p.isDark ? 0.07 : 0.22), Color.clear],
+                        startPoint: .top, endPoint: .center
+                    )
                 }
                 .ignoresSafeArea(edges: .bottom)
             }

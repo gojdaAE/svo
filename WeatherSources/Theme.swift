@@ -37,6 +37,7 @@ struct Palette {
     var shadow: Color
     var solid: Color
     var glassAlpha: Double = 0.72
+    var glassBlur: Double = 18
     /// Тёмная тема: нужна, чтобы системные элементы (статус-бар, шиты) были светлыми.
     var isDark = false
 
@@ -225,12 +226,14 @@ struct Palette {
         return .lilac
     }
 
-    /// Применяет настраиваемую плотность/полупрозрачность интерфейса.
-    func withOpacity(_ alpha: Double) -> Palette {
+    /// Применяет настраиваемую плотность/полупрозрачность и размытие интерфейса.
+    func withOpacity(_ alpha: Double, blur: Double = 18) -> Palette {
         let a = min(1.0, max(0.08, alpha))
+        let b = min(36.0, max(0.0, blur))
         let cardAlpha = a * a * 0.25 + a * 0.75
         var copy = self
         copy.glassAlpha = a
+        copy.glassBlur = b
         copy.card = cardBase.opacity(cardAlpha)
         copy.inner = Color.white.opacity(isDark ? (0.03 + 0.09 * a) : (0.06 + 0.56 * a))
         copy.chip = chipBase.opacity(0.14 + 0.86 * a)
@@ -269,7 +272,8 @@ struct Glass: ViewModifier {
 
     func body(content: Content) -> some View {
         let a = p.glassAlpha
-        let blurOpacity = a >= 0.96 ? 0.0 : min(0.62, a * 0.68)
+        let blurFactor = min(1.0, max(0.0, p.glassBlur / 28.0))
+        let blurOpacity = a >= 0.96 ? 0.0 : min(0.45, (0.14 + 0.31 * a) * blurFactor)
         content
             .background {
                 ZStack {
