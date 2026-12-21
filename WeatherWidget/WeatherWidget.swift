@@ -64,6 +64,39 @@ enum DetailMetric: String, AppEnum {
     ]
 }
 
+/// Тема, выбираемая прямо в виджете (App Group при сайдлоаде недоступна, поэтому из приложения тему не взять).
+enum WidgetThemeChoice: String, AppEnum {
+    case app, auto, lilac, lavender, mint, sage, peach, coral, sky, ice, rose, lemon, sand, caramel, sunset, cotton,
+         tropic, cherry, lagoon, meadow, dark, forest, emerald, ocean, slate, berry, ruby, espresso, volcano, cyber,
+         graphite, amoled, aurora, twilight, midnight, cosmos, ember
+
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Тема")
+    static let caseDisplayRepresentations: [WidgetThemeChoice: DisplayRepresentation] = [
+        .app: "Как в приложении", .auto: "Авто, по погоде", .lilac: "Сиреневая", .lavender: "Лавандовая",
+        .mint: "Мятная", .sage: "Шалфей", .peach: "Персиковая", .coral: "Коралловая", .sky: "Небесная",
+        .ice: "Арктика", .rose: "Розовая", .lemon: "Лимонная", .sand: "Песочная", .caramel: "Карамель",
+        .sunset: "Закат", .cotton: "Сладкая вата", .tropic: "Тропики", .cherry: "Сакура", .lagoon: "Лагуна",
+        .meadow: "Альпийский луг", .dark: "Тёмная", .forest: "Хвойная", .emerald: "Изумруд", .ocean: "Океан",
+        .slate: "Грозовая", .berry: "Ягодная", .ruby: "Рубиновая", .espresso: "Эспрессо", .volcano: "Вулкан",
+        .cyber: "Неон", .graphite: "Графит", .amoled: "AMOLED", .aurora: "Северное сияние",
+        .twilight: "Сумерки", .midnight: "Полночь", .cosmos: "Космос", .ember: "Костёр"
+    ]
+
+    /// nil — взять тему из приложения.
+    var themeID: String? { self == .app ? nil : rawValue }
+}
+
+struct ConfigWeatherIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Погода"
+    static var description = IntentDescription("Город и тема прямо в виджете.")
+
+    @Parameter(title: "Название города", description: "Например: Москва. Пусто — первый город из приложения.", default: "")
+    var cityName: String
+
+    @Parameter(title: "Тема", default: .app)
+    var theme: WidgetThemeChoice
+}
+
 struct SelectDetailIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Показатель"
     static var description = IntentDescription("Город и показатель для виджета.")
@@ -77,6 +110,9 @@ struct SelectDetailIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Показатель", default: .feels)
     var metric: DetailMetric
+
+    @Parameter(title: "Тема", default: .app)
+    var theme: WidgetThemeChoice
 }
 
 // MARK: - Данные и таймлайн
@@ -186,19 +222,34 @@ struct StaticProvider: TimelineProvider {
     }
 }
 
+struct ConfigProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> WeatherEntry { Loader.sampleEntry() }
+
+    func snapshot(for configuration: ConfigWeatherIntent, in context: Context) async -> WeatherEntry {
+        if context.isPreview { var e = Loader.sampleEntry(); e.theme = configuration.theme.themeID; return e }
+        let city = await Loader.resolve(nil, name: configuration.cityName)
+        return await Loader.timeline(city: city, theme: configuration.theme.themeID).entries.first ?? Loader.sampleEntry()
+    }
+
+    func timeline(for configuration: ConfigWeatherIntent, in context: Context) async -> Timeline<WeatherEntry> {
+        let city = await Loader.resolve(nil, name: configuration.cityName)
+        return await Loader.timeline(city: city, theme: configuration.theme.themeID)
+    }
+}
+
 struct DetailProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> WeatherEntry { Loader.sampleEntry() }
 
     func snapshot(for configuration: SelectDetailIntent, in context: Context) async -> WeatherEntry {
         if context.isPreview { return Loader.sampleEntry(metric: configuration.metric) }
         let city = await Loader.resolve(configuration.city, name: configuration.cityName)
-        return await Loader.timeline(city: city, metric: configuration.metric).entries.first
+        return await Loader.timeline(city: city, metric: configuration.metric, theme: configuration.theme.themeID).entries.first
             ?? Loader.sampleEntry(metric: configuration.metric)
     }
 
     func timeline(for configuration: SelectDetailIntent, in context: Context) async -> Timeline<WeatherEntry> {
         let city = await Loader.resolve(configuration.city, name: configuration.cityName)
-        return await Loader.timeline(city: city, metric: configuration.metric)
+        return await Loader.timeline(city: city, metric: configuration.metric, theme: configuration.theme.themeID)
     }
 }
 
@@ -965,7 +1016,7 @@ struct DetailWidgetView: View {
     var body: some View {
         if let f = entry.forecast {
             let n = Now(f, date: entry.date, live: entry.live)
-            let p = Palette.make(theme: SharedStore.theme(), code: n.code, isDay: n.isDay)
+            let p = Palette.make(theme: entry.theme ?? SharedStore.theme(), code: n.code, isDay: n.isDay)
             let w = WidgetTheme(p: p)
             Group {
                 if family == .systemMedium {
@@ -1175,6 +1226,21 @@ private func themedConfig(kind: String, name: String, theme: String) -> some Wid
     .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
 }
 
+/// Настраивается долгим нажатием → «Изменить виджет»: город и тема задаются в самом виджете.
+struct WeatherWidgetCustom: Widget {
+    let kind = "WeatherWidgetCustom"
+
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kind, intent: ConfigWeatherIntent.self, provider: ConfigProvider()) { entry in
+            WeatherWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Погода · Настройка")
+        .description("Город и тема выбираются прямо в виджете: долгое нажатие → «Изменить виджет».")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge,
+                            .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    }
+}
+
 struct WeatherWidgetLilac: Widget {
     var body: some WidgetConfiguration { themedConfig(kind: "WeatherWidgetLilac", name: "Погода · Сиреневая", theme: "lilac") }
 }
@@ -1213,6 +1279,7 @@ struct WeatherDetailWidget: Widget {
 @main
 struct WeatherWidgetBundle: WidgetBundle {
     var body: some Widget {
+        WeatherWidgetCustom()
         WeatherWidget()
         WeatherWidgetLilac()
         WeatherWidgetSky()
