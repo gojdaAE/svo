@@ -268,14 +268,20 @@ struct Now {
         return "\(f.format(rise, "HH:mm"))–\(f.format(down, "HH:mm"))"
     }
 
-    var nextSunLabel: String {
+    var nextSun: (title: String, symbol: String, time: String) {
         let rise = at(f.daily.sunrise.map { Optional($0) }, day)
         let down = at(f.daily.sunset.map { Optional($0) }, day)
         let nextRise = at(f.daily.sunrise.map { Optional($0) }, day + 1)
-        if let rise, u < rise { return "восх. \(f.format(rise, "HH:mm"))" }
-        if let down, u < down { return "закат \(f.format(down, "HH:mm"))" }
-        if let nextRise { return "восх. \(f.format(nextRise, "HH:mm"))" }
-        return "—"
+        if let rise, u < rise { return ("Восход", "sunrise.fill", f.format(rise, "HH:mm")) }
+        if let down, u < down { return ("Закат", "sunset.fill", f.format(down, "HH:mm")) }
+        if let nextRise { return ("Восход", "sunrise.fill", f.format(nextRise, "HH:mm")) }
+        return ("Солнце", "sun.horizon", "—")
+    }
+
+    var nextSunLabel: String {
+        let s = nextSun
+        if s.time == "—" { return "—" }
+        return "\(s.title == "Восход" ? "восх." : "закат") \(s.time)"
     }
 
     /// Ближайшие `count` слотов: часы и, между ними, восход и закат (как в Погоде от Apple).
@@ -310,6 +316,53 @@ struct Now {
     }
 }
 
+// MARK: - Палитра и фон виджета (высокий контраст на всех темах)
+
+private struct WidgetTheme {
+    let p: Palette
+
+    var primary: Color { p.ink }
+    var secondary: Color { p.ink.opacity(p.isDark ? 0.80 : 0.76) }
+    var tertiary: Color { p.ink.opacity(p.isDark ? 0.64 : 0.60) }
+    /// Контрастная стеклянная подложка под блоки данных:
+    /// в тёмных темах затемняет яркие участки градиента, в светлых — даёт чистую светлую карточку.
+    var surface: Color { p.isDark ? Color.black.opacity(0.28) : p.solid.opacity(0.80) }
+    var surfaceBorder: Color { p.isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.78) }
+    var divider: Color { p.ink.opacity(p.isDark ? 0.14 : 0.12) }
+    var precip: Color { p.isDark ? Color(hex: 0x7FD1FF) : Color(hex: 0x0B5ED7) }
+    var barTrack: Color { p.ink.opacity(p.isDark ? 0.18 : 0.14) }
+    var sunTint: Color { p.isDark ? Color(hex: 0xFFB83D) : Color(hex: 0xD97706) }
+}
+
+private struct WidgetBackground: View {
+    let p: Palette
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: p.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
+            // Мягкая подложка выравнивает контраст текста на ярких и многоцветных темах.
+            LinearGradient(
+                colors: p.isDark
+                    ? [Color.black.opacity(0.12), Color.black.opacity(0.28)]
+                    : [Color.white.opacity(0.18), Color.white.opacity(0.06)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+}
+
+private extension View {
+    func widgetCard(_ w: WidgetTheme, radius: CGFloat = 14) -> some View {
+        self
+            .background(w.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(w.surfaceBorder, lineWidth: 0.75)
+            )
+    }
+}
+
 // MARK: - Виджет «Погода»
 
 struct WeatherWidgetView: View {
@@ -320,10 +373,11 @@ struct WeatherWidgetView: View {
         if let f = entry.forecast {
             let n = Now(f, date: entry.date, live: entry.live)
             let p = Palette.make(theme: SharedStore.theme(), code: n.code, isDay: n.isDay)
-            content(n, p)
+            let w = WidgetTheme(p: p)
+            content(n, w)
                 .environment(\.palette, p)
                 .containerBackground(for: .widget) {
-                    LinearGradient(colors: p.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    WidgetBackground(p: p)
                 }
         } else {
             EmptyWidgetView()
@@ -331,129 +385,115 @@ struct WeatherWidgetView: View {
     }
 
     @ViewBuilder
-    private func content(_ n: Now, _ p: Palette) -> some View {
+    private func content(_ n: Now, _ w: WidgetTheme) -> some View {
         switch family {
         case .accessoryInline: inline(n)
         case .accessoryCircular: circular(n)
         case .accessoryRectangular: rectangular(n)
-        case .systemMedium: medium(n, p)
-        case .systemLarge: large(n, p)
-        default: small(n, p)
+        case .systemMedium: medium(n, w)
+        case .systemLarge: large(n, w)
+        default: small(n, w)
         }
     }
 
     // MARK: Малый
 
-    private func small(_ n: Now, _ p: Palette) -> some View {
-        let thirdMetric = n.todaySnow > 0.05 ? "\(num(n.todaySnow)) см"
-            : (n.todayRain > 0.05 ? "\(num(n.todayRain)) мм" : "\(Int(n.humidity.rounded()))%")
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top, spacing: 4) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.city.name)
-                        .font(.system(size: 13, weight: .heavy))
-                        .lineLimit(1)
-                    Text("ощущ. \(deg(n.feels))")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(p.muted)
-                        .lineLimit(1)
-                }
+    private func small(_ n: Now, _ w: WidgetTheme) -> some View {
+        let thirdMetric = n.todaySnow > 0.05 ? "\(num(n.todaySnow, 0))см"
+            : (n.todayRain > 0.05 ? "\(num(n.todayRain, 0))мм" : "\(Int(n.humidity.rounded()))%")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 4) {
+                Text(entry.city.name)
+                    .font(.system(size: 13.5, weight: .heavy))
+                    .foregroundStyle(w.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
                 WeatherIcon(code: n.code, day: n.isDay, size: 22)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(deg(n.temp))
-                    .font(.system(size: 36, weight: .heavy))
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                Text("↑\(deg(n.hi)) ↓\(deg(n.lo))")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(p.muted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
+
+            Text(deg(n.temp))
+                .font(.system(size: 38, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.top, 1)
+
             Text(Condition.text(n.code))
                 .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(w.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Spacer(minLength: 2)
-            HStack(spacing: 4) {
-                Text("\(num(n.wind, 0))м/с")
-                Spacer(minLength: 2)
-                Text("\(n.mmHg)мм")
-                Spacer(minLength: 2)
+
+            Text("Ощ. \(deg(n.feels)) · \(deg(n.hi))/\(deg(n.lo))")
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(w.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .padding(.top, 1)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 0) {
+                Text("\(num(n.wind, 0)) м/с")
+                    .frame(maxWidth: .infinity)
+                Rectangle().fill(w.divider).frame(width: 1, height: 10)
+                Text("\(n.mmHg) мм")
+                    .frame(maxWidth: .infinity)
+                Rectangle().fill(w.divider).frame(width: 1, height: 10)
                 Text(thirdMetric)
+                    .frame(maxWidth: .infinity)
             }
-            .font(.system(size: 10.5, weight: .heavy))
+            .font(.system(size: 10, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(w.primary)
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 7)
+            .minimumScaleFactor(0.78)
+            .padding(.horizontal, 4)
             .padding(.vertical, 5)
-            .background(p.inner, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .widgetCard(w, radius: 10)
         }
-        .foregroundStyle(p.ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: Общие блоки
 
-    private func header(_ n: Now, _ p: Palette, tempSize: CGFloat) -> some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(entry.city.name).font(.system(size: 13, weight: .heavy)).lineLimit(1)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(deg(n.temp))
-                        .font(.system(size: tempSize, weight: .heavy))
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                    Text("ощ. \(deg(n.feels))")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(p.muted)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 2) {
-                HStack(spacing: 4) {
-                    WeatherIcon(code: n.code, day: n.isDay, size: 18)
-                    Text(Condition.text(n.code))
-                        .font(.system(size: 12, weight: .bold))
-                        .lineLimit(1)
-                }
-                Text("макс \(deg(n.hi)) · мин \(deg(n.lo))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(p.muted)
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func column(_ s: Slot, _ p: Palette, icon: CGFloat, rain: Bool) -> some View {
-        VStack(spacing: 3) {
+    private func hourlyColumn(_ s: Slot, _ w: WidgetTheme, icon: CGFloat, showPrecipRow: Bool) -> some View {
+        let isNow = s.label == "сейчас"
+        return VStack(spacing: 3) {
             Text(s.label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(p.muted)
+                .font(.system(size: 10, weight: isNow ? .heavy : .semibold))
+                .monospacedDigit()
+                .foregroundStyle(isNow ? w.primary : w.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
+
             Group {
                 if s.sun == 0 {
                     WeatherIcon(code: s.code, day: s.isDay, size: icon)
                 } else {
                     Image(systemName: s.sun == 1 ? "sunrise.fill" : "sunset.fill")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color(hex: 0xFFAA1F), p.ink)
+                        .foregroundStyle(w.sunTint, w.primary)
                         .font(.system(size: icon))
                 }
             }
-            .frame(height: icon + 3)
+            .frame(height: icon + 4)
+
             Text(s.text)
-                .font(.system(size: s.sun == 0 ? 13 : 10.5, weight: .heavy))
+                .font(.system(size: s.sun == 0 ? 12.5 : 10, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(s.sun == 0 ? w.primary : w.sunTint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            if rain {
+                .minimumScaleFactor(0.75)
+
+            if showPrecipRow {
                 Text(s.precipText.isEmpty ? " " : s.precipText)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color(hex: 0x3F8CFF))
+                    .font(.system(size: 9, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(w.precip)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -461,123 +501,262 @@ struct WeatherWidgetView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func hourly(_ n: Now, _ p: Palette, icon: CGFloat, rain: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(n.slots(6)) { s in column(s, p, icon: icon, rain: rain) }
+    private func hourlyCard(_ n: Now, _ w: WidgetTheme, icon: CGFloat, allowPrecip: Bool) -> some View {
+        let slots = n.slots(6)
+        let showPrecipRow = allowPrecip && slots.contains { !$0.precipText.isEmpty }
+        return HStack(spacing: 2) {
+            ForEach(slots) { s in
+                hourlyColumn(s, w, icon: icon, showPrecipRow: showPrecipRow)
+            }
         }
+        .padding(.horizontal, 6)
+        .padding(.vertical, showPrecipRow ? 6 : 7)
+        .widgetCard(w, radius: 14)
     }
 
     // MARK: Средний
 
-    private func medium(_ n: Now, _ p: Palette) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            header(n, p, tempSize: 28)
-            HStack(spacing: 4) {
-                Label("\(num(n.wind, 0)) м/с\(n.windDirShort)", systemImage: "wind")
-                Spacer(minLength: 2)
-                Text("\(n.mmHg) мм \(n.pressureArrow)")
-                Spacer(minLength: 2)
-                Text("\(Int(n.humidity.rounded()))%")
-                Spacer(minLength: 2)
-                Text(n.nextSunLabel)
+    private func medium(_ n: Now, _ w: WidgetTheme) -> some View {
+        let sun = n.nextSun
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(entry.city.name)
+                        .font(.system(size: 13.5, weight: .heavy))
+                        .foregroundStyle(w.primary)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(deg(n.temp))
+                            .font(.system(size: 30, weight: .heavy))
+                            .monospacedDigit()
+                            .foregroundStyle(w.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text("ощ. \(deg(n.feels))")
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(w.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 5) {
+                        WeatherIcon(code: n.code, day: n.isDay, size: 17)
+                        Text(Condition.text(n.code))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(w.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    Text("Макс \(deg(n.hi)) · Мин \(deg(n.lo))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(w.secondary)
+                        .lineLimit(1)
+                }
             }
-            .font(.system(size: 10.5, weight: .bold))
+
+            Spacer(minLength: 0)
+
+            hourlyCard(n, w, icon: 15, allowPrecip: false)
+
+            HStack(spacing: 6) {
+                HStack(spacing: 3) {
+                    Image(systemName: "wind").font(.system(size: 9.5, weight: .bold))
+                    Text("\(num(n.wind, 0)) м/с\(n.windDirShort)")
+                }
+                Spacer(minLength: 2)
+                HStack(spacing: 3) {
+                    Image(systemName: "gauge.medium").font(.system(size: 9.5, weight: .bold))
+                    Text("\(n.mmHg) мм \(n.pressureArrow)")
+                }
+                Spacer(minLength: 2)
+                HStack(spacing: 3) {
+                    Image(systemName: "humidity").font(.system(size: 9.5, weight: .bold))
+                    Text("\(Int(n.humidity.rounded()))%")
+                }
+                Spacer(minLength: 2)
+                HStack(spacing: 3) {
+                    Image(systemName: sun.symbol).font(.system(size: 9.5, weight: .bold))
+                    Text(sun.time)
+                }
+            }
+            .font(.system(size: 10.5, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(w.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(p.inner, in: Capsule())
-            Spacer(minLength: 0)
-            hourly(n, p, icon: 15, rain: false)
+            .padding(.horizontal, 2)
         }
-        .foregroundStyle(p.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: Большой
 
-    private func large(_ n: Now, _ p: Palette) -> some View {
+    private func large(_ n: Now, _ w: WidgetTheme) -> some View {
         let f = n.f
         let first = n.day
-        let last = min(first + 6, f.daily.time.count)
+        let last = min(first + 5, f.daily.time.count)
         let lows = (first..<last).compactMap { at(f.daily.temperature_2m_min, $0) }
         let highs = (first..<last).compactMap { at(f.daily.temperature_2m_max, $0) }
         let lo = lows.min() ?? 0
         let hi = max(highs.max() ?? 1, lo + 1)
+        let hasDailyPrecip = (first..<last).contains { i in
+            (at(f.daily.snowfall_sum, i) ?? 0) > 0.1 || (at(f.daily.precipitation_sum, i) ?? 0) > 0.1
+        }
+        let sun = n.nextSun
 
-        return VStack(alignment: .leading, spacing: 7) {
-            header(n, p, tempSize: 34)
-            VStack(spacing: 5) {
-                HStack(spacing: 6) {
-                    miniTile("ВЕТЕР", "\(num(n.wind, 0)) м/с\(n.windDirShort) · пор. \(num(n.gusts, 0))", p)
-                    miniTile("ДАВЛЕНИЕ", "\(n.mmHg) мм \(n.pressureArrow)", p)
+        return VStack(alignment: .leading, spacing: 8) {
+            // 1. Шапка: город и крупная температура слева, состояние и диапазон справа
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(entry.city.name)
+                        .font(.system(size: 14.5, weight: .heavy))
+                        .foregroundStyle(w.primary)
+                        .lineLimit(1)
+                    Text(deg(n.temp))
+                        .font(.system(size: 38, weight: .heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(w.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
-                HStack(spacing: 6) {
-                    miniTile("ВЛАЖНОСТЬ", "\(Int(n.humidity.rounded()))% · роса \(deg(n.dewPoint))", p)
-                    miniTile("СОЛНЦЕ", "\(n.sunRangeText) · УФ \(Int(n.uv.rounded()))", p)
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(spacing: 5) {
+                        WeatherIcon(code: n.code, day: n.isDay, size: 19)
+                        Text(Condition.text(n.code))
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(w.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    Text("Ощущается \(deg(n.feels))")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(w.secondary)
+                        .lineLimit(1)
+                    Text("Макс \(deg(n.hi)) · Мин \(deg(n.lo))")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(w.secondary)
+                        .lineLimit(1)
                 }
             }
-            hourly(n, p, icon: 16, rain: true)
-            Rectangle().fill(p.ink.opacity(0.14)).frame(height: 1)
+
+            // 2. Единая панель 4 ключевых показателей (без перегруженных двойных строк)
+            HStack(spacing: 0) {
+                metricCell(symbol: "wind", label: "Ветер", value: "\(num(n.wind, 0)) м/с\(n.windDirShort)", w)
+                Rectangle().fill(w.divider).frame(width: 1, height: 24)
+                metricCell(symbol: "gauge.medium", label: "Давление", value: "\(n.mmHg) мм \(n.pressureArrow)", w)
+                Rectangle().fill(w.divider).frame(width: 1, height: 24)
+                metricCell(symbol: "humidity", label: "Влажность", value: "\(Int(n.humidity.rounded()))%", w)
+                Rectangle().fill(w.divider).frame(width: 1, height: 24)
+                metricCell(symbol: sun.symbol, label: sun.title, value: sun.time, w)
+            }
+            .padding(.vertical, 7)
+            .padding(.horizontal, 4)
+            .widgetCard(w, radius: 14)
+
+            // 3. Почасовой прогноз (6 слотов)
+            hourlyCard(n, w, icon: 16, allowPrecip: true)
+
+            // 4. Прогноз на 5 дней в ровной сетке
             VStack(spacing: 0) {
                 ForEach(first..<last, id: \.self) { i in
-                    dayRow(n, i, lo: lo, hi: hi, p)
-                    if i < last - 1 { Spacer(minLength: 0) }
+                    dayRow(n, i, lo: lo, hi: hi, showPrecip: hasDailyPrecip, w)
+                        .frame(maxHeight: .infinity)
+                    if i < last - 1 {
+                        Rectangle()
+                            .fill(w.divider)
+                            .frame(height: 0.5)
+                            .padding(.horizontal, 2)
+                    }
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .frame(maxHeight: .infinity)
+            .widgetCard(w, radius: 14)
         }
-        .foregroundStyle(p.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func miniTile(_ title: String, _ value: String, _ p: Palette) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(p.muted)
-                .lineLimit(1)
+    private func metricCell(symbol: String, label: String, value: String, _ w: WidgetTheme) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 2.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 8.5, weight: .bold))
+                Text(label)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(w.secondary)
+
             Text(value)
-                .font(.system(size: 11.5, weight: .heavy))
+                .font(.system(size: 12, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.72)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(p.inner, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 3)
     }
 
-    private func dayRow(_ n: Now, _ i: Int, lo: Double, hi: Double, _ p: Palette) -> some View {
+    private func dayRow(_ n: Now, _ i: Int, lo: Double, hi: Double, showPrecip: Bool, _ w: WidgetTheme) -> some View {
         let f = n.f
         let dayLow = at(f.daily.temperature_2m_min, i)
         let dayHigh = at(f.daily.temperature_2m_max, i)
         let snow = at(f.daily.snowfall_sum, i) ?? 0
         let rain = at(f.daily.precipitation_sum, i) ?? 0
         let precip = snow > 0.1 ? "\(num(snow, 0))см" : (rain > 0.1 ? "\(num(rain, 0))мм" : "")
-        let title = i == n.day ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEE, d MMM"))
+        let isToday = i == n.day
+        let title = isToday ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEE, d"))
         return HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 12.5, weight: .bold))
-                .frame(width: 78, alignment: .leading)
+                .font(.system(size: 12, weight: isToday ? .heavy : .bold))
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
+                .frame(width: 56, alignment: .leading)
                 .lineLimit(1)
-                .minimumScaleFactor(0.78)
+                .minimumScaleFactor(0.82)
+
             WeatherIcon(code: at(f.daily.weather_code, i) ?? 3, day: true, size: 16)
                 .frame(width: 20)
-            Text(precip)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(Color(hex: 0x3F8CFF))
-                .frame(width: 28, alignment: .trailing)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+
+            if showPrecip {
+                Text(precip)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(w.precip)
+                    .frame(width: 24, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
             Text(deg(dayLow))
-                .font(.system(size: 12.5))
-                .foregroundStyle(p.muted)
-                .frame(width: 34, alignment: .trailing)
+                .font(.system(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(w.secondary)
+                .frame(width: 33, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
             WidgetRangeBar(min: dayLow ?? lo, max: dayHigh ?? hi, lo: lo, hi: hi,
-                           marker: i == n.day ? n.temp : nil)
-                .frame(height: 5)
+                           marker: isToday ? n.temp : nil,
+                           trackColor: w.barTrack)
+                .frame(height: 6)
+
             Text(deg(dayHigh))
-                .font(.system(size: 12.5, weight: .heavy))
-                .frame(width: 34, alignment: .leading)
+                .font(.system(size: 12, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
+                .frame(width: 33, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
     }
 
@@ -633,6 +812,7 @@ struct WidgetRangeBar: View {
     let lo: Double
     let hi: Double
     var marker: Double?
+    var trackColor: Color = Color.white.opacity(0.2)
 
     static func color(_ t: Double) -> Color {
         let stops: [(Double, UInt32)] = [(-25, 0x7A5CF0), (-10, 0x4A8DFF), (0, 0x5BC8F5),
@@ -648,11 +828,12 @@ struct WidgetRangeBar: View {
     var body: some View {
         GeometryReader { geo in
             let span = Swift.max(hi - lo, 1)
-            let w = geo.size.width
-            let x0 = CGFloat((min - lo) / span) * w
-            let width = Swift.max(CGFloat((max - min) / span) * w, 6)
+            let w = Swift.max(geo.size.width, 1)
+            let width = Swift.min(Swift.max(CGFloat((max - min) / span) * w, 7), w)
+            let rawX0 = CGFloat((min - lo) / span) * w
+            let x0 = Swift.min(Swift.max(rawX0, 0), Swift.max(w - width, 0))
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.14))
+                Capsule().fill(trackColor)
                 Capsule()
                     .fill(LinearGradient(colors: [Self.color(min), Self.color(max)], startPoint: .leading, endPoint: .trailing))
                     .frame(width: width)
@@ -661,9 +842,10 @@ struct WidgetRangeBar: View {
                     let mx = CGFloat((Swift.min(Swift.max(marker, lo), hi) - lo) / span) * w
                     Circle()
                         .fill(.white)
-                        .frame(width: 7, height: 7)
-                        .shadow(color: .black.opacity(0.3), radius: 1)
-                        .offset(x: Swift.min(Swift.max(mx - 3.5, 0), w - 7))
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.22), lineWidth: 0.75))
+                        .frame(width: 8, height: 8)
+                        .shadow(color: .black.opacity(0.32), radius: 1.5, y: 0.5)
+                        .offset(x: Swift.min(Swift.max(mx - 4, 0), Swift.max(w - 8, 0)))
                 }
             }
             .frame(maxHeight: .infinity)
@@ -674,15 +856,21 @@ struct WidgetRangeBar: View {
 struct EmptyWidgetView: View {
     var body: some View {
         let p = Palette.make(theme: SharedStore.theme(), code: 0, isDay: true)
+        let w = WidgetTheme(p: p)
         VStack(spacing: 6) {
-            Image(systemName: "icloud.slash").font(.system(size: 26, weight: .bold))
-            Text("Нет данных").font(.system(size: 14, weight: .heavy))
-            Text("Откройте приложение").font(.system(size: 12)).foregroundStyle(p.muted)
+            Image(systemName: "icloud.slash")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(w.primary)
+            Text("Нет данных")
+                .font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(w.primary)
+            Text("Откройте приложение")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(w.secondary)
         }
-        .foregroundStyle(p.ink)
         .multilineTextAlignment(.center)
         .containerBackground(for: .widget) {
-            LinearGradient(colors: p.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
+            WidgetBackground(p: p)
         }
     }
 }
@@ -774,93 +962,136 @@ struct DetailWidgetView: View {
         if let f = entry.forecast {
             let n = Now(f, date: entry.date, live: entry.live)
             let p = Palette.make(theme: SharedStore.theme(), code: n.code, isDay: n.isDay)
+            let w = WidgetTheme(p: p)
             Group {
                 if family == .systemMedium {
-                    mediumDetails(n, p)
+                    mediumDetails(n, w)
                 } else {
-                    smallDetail(n, p)
+                    smallDetail(n, w)
                 }
             }
-            .foregroundStyle(p.ink)
+            .foregroundStyle(w.primary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .environment(\.palette, p)
             .containerBackground(for: .widget) {
-                LinearGradient(colors: p.bg, startPoint: .topLeading, endPoint: .bottomTrailing)
+                WidgetBackground(p: p)
             }
         } else {
             EmptyWidgetView()
         }
     }
 
-    private func smallDetail(_ n: Now, _ p: Palette) -> some View {
+    private func smallDetail(_ n: Now, _ w: WidgetTheme) -> some View {
         let d = n.detail(entry.metric)
+        let frac = Swift.min(1, Swift.max(0.06, d.fraction))
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                Image(systemName: d.symbol).font(.system(size: 11, weight: .bold))
-                Text(d.title.uppercased()).font(.system(size: 11, weight: .heavy)).lineLimit(1)
+                Image(systemName: d.symbol)
+                    .font(.system(size: 10.5, weight: .bold))
+                Text(d.title.uppercased())
+                    .font(.system(size: 10.5, weight: .heavy))
+                    .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(entry.city.name).font(.system(size: 10.5, weight: .semibold)).lineLimit(1)
+                Text(entry.city.name)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(w.tertiary)
+                    .lineLimit(1)
             }
-            .foregroundStyle(p.muted)
+            .foregroundStyle(w.secondary)
+
             Text(d.value)
                 .font(.system(size: 36, weight: .heavy))
-                .minimumScaleFactor(0.6)
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
+                .minimumScaleFactor(0.65)
                 .lineLimit(1)
-                .padding(.top, 6)
+                .padding(.top, 5)
+
             Text(d.sub)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 12.5, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(w.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+
             Spacer(minLength: 6)
-            FillBar(fraction: d.fraction).padding(.bottom, 6)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(w.barTrack)
+                    Capsule()
+                        .fill(w.p.accent)
+                        .frame(width: geo.size.width * frac)
+                }
+            }
+            .frame(height: 7)
+            .padding(.bottom, 6)
+
             Text(d.note.isEmpty ? entry.city.name : d.note)
-                .font(.system(size: 12))
-                .foregroundStyle(p.muted)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(w.secondary)
                 .lineLimit(1)
         }
     }
 
-    private func mediumDetails(_ n: Now, _ p: Palette) -> some View {
-        let metrics: [DetailMetric] = [.feels, .wind, .pressure, .humidity, .precip, .sun]
-        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+    private func mediumDetails(_ n: Now, _ w: WidgetTheme) -> some View {
+        let rows: [[DetailMetric]] = [[.feels, .wind, .pressure], [.humidity, .precip, .sun]]
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(entry.city.name)
-                    .font(.system(size: 13, weight: .heavy))
+                    .font(.system(size: 13.5, weight: .heavy))
+                    .foregroundStyle(w.primary)
                     .lineLimit(1)
                 Text(deg(n.temp))
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(.system(size: 13.5, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(w.primary)
                 Spacer(minLength: 4)
+                WeatherIcon(code: n.code, day: n.isDay, size: 14)
                 Text(Condition.text(n.code))
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(p.muted)
+                    .foregroundStyle(w.secondary)
                     .lineLimit(1)
             }
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(metrics, id: \.self) { m in
-                    let d = n.detail(m)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 3) {
-                            Image(systemName: d.symbol).font(.system(size: 9.5, weight: .bold))
-                            Text(d.title).font(.system(size: 9.5, weight: .bold)).lineLimit(1)
+            VStack(spacing: 7) {
+                ForEach(0..<rows.count, id: \.self) { r in
+                    HStack(spacing: 7) {
+                        ForEach(rows[r], id: \.self) { m in
+                            let d = n.detail(m)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 3) {
+                                    Image(systemName: d.symbol)
+                                        .font(.system(size: 9.5, weight: .bold))
+                                    Text(d.title)
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .foregroundStyle(w.secondary)
+
+                                Text(d.value)
+                                    .font(.system(size: 15, weight: .heavy))
+                                    .monospacedDigit()
+                                    .foregroundStyle(w.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+
+                                Text(d.note.isEmpty ? d.sub : d.note)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(w.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .widgetCard(w, radius: 12)
                         }
-                        .foregroundStyle(p.muted)
-                        Text(d.value)
-                            .font(.system(size: 15, weight: .heavy))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Text(d.note.isEmpty ? d.sub : d.note)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(p.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(p.inner, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .frame(maxHeight: .infinity)
                 }
             }
+            .frame(maxHeight: .infinity)
         }
     }
 }
