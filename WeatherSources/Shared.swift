@@ -42,12 +42,44 @@ enum SharedStore {
     /// переподписи (бесплатный Apple ID, Sideloadly и т. п.): тогда читается «мёртвый» контейнер, а запись молча теряется.
     /// Поэтому доступность группы проверяем через FileManager и без неё работаем с обычным `.standard`.
     private static let defaults: UserDefaults = {
-        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil,
-           let shared = UserDefaults(suiteName: group) {
-            return shared
+        for id in groupCandidates() {
+            if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) != nil,
+               let shared = UserDefaults(suiteName: id) {
+                return shared
+            }
         }
         return .standard
     }()
+
+    /// SideStore/AltStore переименовывают группу (`group.…shared` → `group.…shared.<TeamID>`).
+    /// Реальные группы читаем из `embedded.mobileprovision` самого бандла (приложение и виджет видят одно и то же),
+    /// а затем пробуем вариант с Team ID. Так приложение и расширение приходят к одной и той же группе.
+    private static func groupCandidates() -> [String] {
+        var out: [String] = []
+        func add(_ s: String) { if !s.isEmpty, !out.contains(s) { out.append(s) } }
+
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let data = try? Data(contentsOf: url),
+           let start = data.range(of: Data("<?xml".utf8)),
+           let end = data.range(of: Data("</plist>".utf8)),
+           start.lowerBound < end.upperBound,
+           let plist = try? PropertyListSerialization.propertyList(from: data.subdata(in: start.lowerBound..<end.upperBound),
+                                                                    options: [], format: nil) as? [String: Any],
+           let ent = plist["Entitlements"] as? [String: Any] {
+            let groups = (ent["com.apple.security.application-groups"] as? [String]) ?? []
+            for g in groups where g.hasPrefix(group) { add(g) }
+            for g in groups { add(g) }
+            if let team = (ent["com.apple.developer.team-identifier"] as? String)
+                ?? (plist["TeamIdentifier"] as? [String])?.first {
+                add(group + "." + team)
+            }
+        }
+        add(group)
+        if let tail = Bundle.main.bundleIdentifier?.split(separator: ".").last {
+            add(group + "." + tail)
+        }
+        return out
+    }
 
     static func saveCity(_ city: City) {
         if let data = try? JSONEncoder().encode(city) { defaults.set(data, forKey: "widget.city") }
