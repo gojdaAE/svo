@@ -6,6 +6,7 @@ import Charts
 struct CityPage: View {
     @EnvironmentObject var store: WeatherStore
     @EnvironmentObject var monitor: MonitorStore
+    @EnvironmentObject var modal: ModalRouter
     @Environment(\.palette) private var p
     @Environment(\.screenInsets) private var insets
     let city: City
@@ -13,7 +14,11 @@ struct CityPage: View {
     var onSelectTab: ((Int) -> Void)? = nil
     @State private var float = false
     @State private var hourlyMetric: Metric = .temp
-    @State private var sheet: SheetRequest?
+
+    private func openChart(_ metric: Metric, day: Int) {
+        guard let f = store.forecasts[city.id] else { return }
+        modal.present(.chart(forecast: f, air: store.air[city.id] ?? [:], city: city, metric: metric, day: day))
+    }
 
     var body: some View {
         let f = store.forecasts[city.id]
@@ -61,13 +66,6 @@ struct CityPage: View {
                 await monitor.refreshCity(city)
             }
         }
-        .sheet(item: $sheet) { request in
-            if let f = store.forecasts[city.id] {
-                ChartSheet(forecast: f, air: store.air[city.id] ?? [:], city: city,
-                           metric: request.metric, day: request.day)
-                    .environment(\.palette, p)
-            }
-        }
     }
 
     private func footer(_ f: Forecast) -> some View {
@@ -88,7 +86,7 @@ struct CityPage: View {
                 Spacer()
             }
             HStack {
-                Button { sheet = SheetRequest(metric: .temp, day: 0) } label: {
+                Button { openChart(.temp, day: 0) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(deg(c.temperature_2m))
                             .font(.system(size: 88, weight: .heavy))
@@ -171,7 +169,7 @@ struct CityPage: View {
         if snow > 0.05 { note = Condition.isSnow(code) ? "Снег · \(num(snow)) см" : "\(note) · снег \(num(snow)) см" }
         else if rain > 0.05 { note += " · \(num(rain)) мм" }
         let weekday = i == 0 ? "Сегодня" : capitalized(f.format(f.daily.time[i], "EEEE"))
-        return Button { sheet = SheetRequest(metric: .temp, day: i) } label: {
+        return Button { openChart(.temp, day: i) } label: {
             HStack(spacing: 12) {
                 WeatherIcon(code: code, day: true, size: 28)
                     .frame(width: 36)
@@ -216,7 +214,7 @@ struct CityPage: View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible())]
 
         return LazyVGrid(columns: columns, spacing: 10) {
-            Button { sheet = SheetRequest(metric: .wind, day: 0) } label: {
+            Button { openChart(.wind, day: 0) } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     Label13(text: "Ветер")
                     ZStack {
@@ -241,7 +239,7 @@ struct CityPage: View {
             }
             .buttonStyle(PressStyle())
 
-            Button { sheet = SheetRequest(metric: .sun, day: 0) } label: {
+            Button { openChart(.sun, day: 0) } label: {
                 let dayBase = f.daily.time.first ?? f.current.time
                 let nowHour = min(24, max(0, Double(f.current.time - dayBase) / 3600))
                 let nowElev = f.sunElevation(day: 0, hour: nowHour, latitude: city.latitude, longitude: city.longitude)
@@ -276,7 +274,7 @@ struct CityPage: View {
     }
 
     private func tile(_ title: String, _ metric: Metric, _ value: String, _ fraction: Double, note: String) -> some View {
-        return Button { sheet = SheetRequest(metric: metric, day: 0) } label: {
+        return Button { openChart(metric, day: 0) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Label13(text: title)
                 Text(value).font(.system(size: 24, weight: .heavy))

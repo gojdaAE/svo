@@ -14,6 +14,7 @@ struct ChartSheet: View {
     let forecast: Forecast
     let air: [Int: Double]
     let city: City
+    var onClose: (() -> Void)? = nil
 
     @State var metric: Metric
     @State var day: Int
@@ -25,12 +26,17 @@ struct ChartSheet: View {
     @State private var flags = TouchFlags()
     @State private var lastSwipe = Date.distantPast
 
-    init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int) {
+    init(forecast: Forecast, air: [Int: Double], city: City, metric: Metric, day: Int, onClose: (() -> Void)? = nil) {
         self.forecast = forecast
         self.air = air
         self.city = city
+        self.onClose = onClose
         _metric = State(initialValue: metric)
         _day = State(initialValue: day)
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var series: Series {
@@ -77,7 +83,7 @@ struct ChartSheet: View {
                         .font(.system(size: 20, weight: .heavy))
                         .contentTransition(.numericText())
                     Spacer()
-                    Button { dismiss() } label: {
+                    Button { close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .frame(width: 44, height: 44)
@@ -137,12 +143,9 @@ struct ChartSheet: View {
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
-        .sheetGlass()
         .sensoryFeedback(.selection, trigger: Int(((selected ?? Double(hour)) * (metric == .sun ? 4 : 1)).rounded()))
         .sensoryFeedback(.selection, trigger: day)
         .animation(.smooth(duration: 0.35), value: metric)
-        .presentationDetents([.large])
-        .presentationCornerRadius(34)
     }
 
     private func content(_ s: Series, hour: Int) -> some View {
@@ -244,7 +247,7 @@ struct ChartSheet: View {
     private func swipeDays(_ dx: CGFloat, startX: CGFloat) {
         guard Date().timeIntervalSince(lastSwipe) > 0.4 else { return }
         lastSwipe = Date()
-        if dx > 0, startX < 44 || day == 0 { dismiss(); return }
+        if dx > 0, startX < 44 || day == 0 { close(); return }
         step(dx < 0 ? 1 : -1)
     }
 
@@ -423,6 +426,7 @@ struct ArchiveDaySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let city: City
+    var onClose: (() -> Void)? = nil
     @State private var year: Int
     @State private var month: Int
     @State private var day: Int
@@ -442,11 +446,16 @@ struct ArchiveDaySheet: View {
         return c
     }
 
-    init(city: City, target: ArchiveDayTarget) {
+    init(city: City, target: ArchiveDayTarget, onClose: (() -> Void)? = nil) {
         self.city = city
+        self.onClose = onClose
         _year = State(initialValue: target.year)
         _month = State(initialValue: target.month)
         _day = State(initialValue: target.day)
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var dateKey: String { "\(city.id)-\(year)-\(month)-\(day)" }
@@ -478,7 +487,7 @@ struct ArchiveDaySheet: View {
                             .foregroundStyle(p.muted)
                     }
                     Spacer()
-                    Button { dismiss() } label: {
+                    Button { close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .frame(width: 44, height: 44)
@@ -532,17 +541,14 @@ struct ArchiveDaySheet: View {
             .background(DaySwipeHook(flags: flags) { left, startX in
                 guard Date().timeIntervalSince(lastSwipe) > 0.4 else { return }
                 lastSwipe = Date()
-                if !left, startX < 36 { dismiss(); return }
+                if !left, startX < 36 { close(); return }
                 step(left ? 1 : -1)
             })
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
-        .sheetGlass()
         .sensoryFeedback(.selection, trigger: selected.map { Int($0.rounded()) })
         .sensoryFeedback(.selection, trigger: dateKey)
-        .presentationDetents([.large])
-        .presentationCornerRadius(34)
         .task(id: dateKey) {
             await loadHours()
         }

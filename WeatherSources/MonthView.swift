@@ -57,15 +57,19 @@ struct MetricBubble: View {
 
 struct MonthView: View {
     @EnvironmentObject var monitor: MonitorStore
+    @EnvironmentObject var modal: ModalRouter
     @Environment(\.palette) private var p
     let city: City
 
     @State private var year: Int
     @State private var month: Int
     @State private var day: Int?
-    @State private var daySheet: ArchiveDayTarget?
     @State private var chartFlags = TouchFlags()
     @State private var precipFlags = TouchFlags()
+
+    private func openDay(_ target: ArchiveDayTarget) {
+        modal.present(.archiveDay(city: city, target: target))
+    }
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -138,11 +142,6 @@ struct MonthView: View {
             consumeRequestedMonth()
             await monitor.load(city: city, year: year, month: month)
         }
-        .sheet(item: $daySheet) { target in
-            ArchiveDaySheet(city: city, target: target)
-                .environmentObject(monitor)
-                .environment(\.palette, p)
-        }
     }
 
     private func consumeRequestedMonth() {
@@ -184,7 +183,7 @@ struct MonthView: View {
             .padding(.top, 8)
 
             Button {
-                daySheet = ArchiveDayTarget(year: year, month: month, day: selectedDay)
+                openDay(ArchiveDayTarget(year: year, month: month, day: selectedDay))
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chart.xyaxis.line")
@@ -314,7 +313,7 @@ struct MonthView: View {
         }()
         return Button {
             if selectedDay == d, (stat?.hasData == true || canHaveHourly(d)) {
-                daySheet = ArchiveDayTarget(year: year, month: month, day: d)
+                openDay(ArchiveDayTarget(year: year, month: month, day: d))
             } else {
                 withAnimation(.snappy(duration: 0.22)) { day = d }
             }
@@ -375,7 +374,7 @@ struct MonthView: View {
                         Spacer()
                         if canOpenChart {
                             Button {
-                                daySheet = ArchiveDayTarget(year: year, month: month, day: selectedDay)
+                                openDay(ArchiveDayTarget(year: year, month: month, day: selectedDay))
                             } label: {
                                 HStack(spacing: 4) {
                                     Text("по часам")
@@ -607,13 +606,13 @@ struct MonthView: View {
                             label: "минимум",
                             value: coldest.map { signed($0.val) + "°" } ?? "—",
                             note: coldest.map { "\($0.day) \(shortGen[month - 1])" },
-                            action: coldest.map { c in { daySheet = ArchiveDayTarget(year: year, month: month, day: c.day) } }
+                            action: coldest.map { c in { openDay(ArchiveDayTarget(year: year, month: month, day: c.day)) } }
                         )
                         MetricBubble(
                             label: "максимум",
                             value: hottest.map { signed($0.val) + "°" } ?? "—",
                             note: hottest.map { "\($0.day) \(shortGen[month - 1])" },
-                            action: hottest.map { h in { daySheet = ArchiveDayTarget(year: year, month: month, day: h.day) } }
+                            action: hottest.map { h in { openDay(ArchiveDayTarget(year: year, month: month, day: h.day)) } }
                         )
                     }
                 }
@@ -693,13 +692,13 @@ struct MonthView: View {
                     label: "абс. минимум",
                     value: r.minTempDay.map { signed($0.value) + "°" } ?? "—",
                     note: r.minTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
-                    action: r.minTempDay.map { d in { daySheet = d.target } }
+                    action: r.minTempDay.map { d in { openDay(d.target) } }
                 )
                 MetricBubble(
                     label: "абс. максимум",
                     value: r.maxTempDay.map { signed($0.value) + "°" } ?? "—",
                     note: r.maxTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
-                    action: r.maxTempDay.map { d in { daySheet = d.target } }
+                    action: r.maxTempDay.map { d in { openDay(d.target) } }
                 )
                 MetricBubble(
                     label: "самый холодный",
@@ -779,6 +778,7 @@ private struct MonthSummary {
 
 struct YearView: View {
     @EnvironmentObject var monitor: MonitorStore
+    @EnvironmentObject var modal: ModalRouter
     @Environment(\.palette) private var p
     let city: City
     var openMonth: ((Int, Int, Int?) -> Void)? = nil
@@ -786,8 +786,11 @@ struct YearView: View {
     @State private var year: Int
     @State private var selectedMonth: Int
     @State private var selectedDayOfYear: Int?
-    @State private var daySheet: ArchiveDayTarget?
     @State private var yearChartFlags = TouchFlags()
+
+    private func openDay(_ target: ArchiveDayTarget) {
+        modal.present(.archiveDay(city: city, target: target))
+    }
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -917,11 +920,6 @@ struct YearView: View {
             consumeRequestedYear()
             await monitor.loadYear(city: city, year: year)
         }
-        .sheet(item: $daySheet) { target in
-            ArchiveDaySheet(city: city, target: target)
-                .environmentObject(monitor)
-                .environment(\.palette, p)
-        }
     }
 
     private func consumeRequestedYear() {
@@ -1008,7 +1006,7 @@ struct YearView: View {
     private func recordBox(_ title: String, _ value: Double?, day: Int?) -> some View {
         if let day {
             Button {
-                daySheet = ArchiveDayTarget(year: year, month: selectedMonth, day: day)
+                openDay(ArchiveDayTarget(year: year, month: selectedMonth, day: day))
             } label: {
                 VStack(spacing: 2) {
                     Text(title).font(.system(size: 12)).foregroundStyle(p.muted)
@@ -1186,7 +1184,7 @@ struct YearView: View {
                             Spacer()
                             if canOpenActive {
                                 Button {
-                                    daySheet = ArchiveDayTarget(year: year, month: e.month, day: e.day)
+                                    openDay(ArchiveDayTarget(year: year, month: e.month, day: e.day))
                                 } label: {
                                     HStack(spacing: 4) {
                                         Text("по часам")
@@ -1436,13 +1434,13 @@ struct YearView: View {
                             label: "минимум",
                             value: signed(lowVal) + "°",
                             note: coldest.map { "\($0.day) \(shortGen[$0.month - 1])" },
-                            action: coldest.map { c in { daySheet = ArchiveDayTarget(year: year, month: c.month, day: c.day) } }
+                            action: coldest.map { c in { openDay(ArchiveDayTarget(year: year, month: c.month, day: c.day)) } }
                         )
                         MetricBubble(
                             label: "максимум",
                             value: signed(highVal) + "°",
                             note: hottest.map { "\($0.day) \(shortGen[$0.month - 1])" },
-                            action: hottest.map { h in { daySheet = ArchiveDayTarget(year: year, month: h.month, day: h.day) } }
+                            action: hottest.map { h in { openDay(ArchiveDayTarget(year: year, month: h.month, day: h.day)) } }
                         )
                         MetricBubble(
                             label: "холодный месяц",
@@ -1563,13 +1561,13 @@ struct YearView: View {
                     label: "абс. минимум",
                     value: rec.minTempDay.map { signed($0.value) + "°" } ?? "—",
                     note: rec.minTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
-                    action: rec.minTempDay.map { d in { daySheet = d.target } }
+                    action: rec.minTempDay.map { d in { openDay(d.target) } }
                 )
                 MetricBubble(
                     label: "абс. максимум",
                     value: rec.maxTempDay.map { signed($0.value) + "°" } ?? "—",
                     note: rec.maxTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
-                    action: rec.maxTempDay.map { d in { daySheet = d.target } }
+                    action: rec.maxTempDay.map { d in { openDay(d.target) } }
                 )
                 MetricBubble(
                     label: "холодный год",

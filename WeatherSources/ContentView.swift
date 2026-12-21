@@ -12,12 +12,11 @@ struct PageID: Hashable {
 struct ContentView: View {
     @EnvironmentObject var store: WeatherStore
     @EnvironmentObject var monitor: MonitorStore
+    @EnvironmentObject var modal: ModalRouter
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
     @State private var page: PageID?
-    @State private var showCities = false
-    @State private var showSettings = false
     @Namespace private var pill
 
     private var pages: [PageID] {
@@ -72,6 +71,33 @@ struct ContentView: View {
                     .ignoresSafeArea()
                 dots(pal, bottom: geo.safeAreaInsets.bottom)
                     .ignoresSafeArea()
+
+                if let activeModal = modal.active {
+                    GlassModalContainer(topInset: geo.safeAreaInsets.top,
+                                        bottomInset: geo.safeAreaInsets.bottom,
+                                        onDismiss: { modal.dismiss() }) {
+                        switch activeModal {
+                        case let .chart(f, air, c, metric, day):
+                            ChartSheet(forecast: f, air: air, city: c, metric: metric, day: day) {
+                                modal.dismiss()
+                            }
+                        case let .archiveDay(c, target):
+                            ArchiveDaySheet(city: c, target: target) {
+                                modal.dismiss()
+                            }
+                        case .settings:
+                            SettingsView { modal.dismiss() }
+                        case .cities:
+                            CitiesView(selected: Binding(get: { city.id }, set: { id in
+                                withAnimation(.smooth) { page = PageID(city: id, tab: current.tab) }
+                            })) {
+                                modal.dismiss()
+                            }
+                        }
+                    }
+                    .zIndex(50)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
             }
             .environment(\.palette, pal)
             .environment(\.screenInsets, geo.safeAreaInsets)
@@ -104,15 +130,6 @@ struct ContentView: View {
         .onChange(of: store.cities) { _, _ in
             if let p = page, !pages.contains(p) { page = pages.first }
         }
-        .sheet(isPresented: $showCities) {
-            CitiesView(selected: Binding(get: { city.id }, set: { id in
-                withAnimation(.smooth) { page = PageID(city: id, tab: current.tab) }
-            }))
-            .environment(\.palette, pal)
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView().environment(\.palette, pal)
-        }
     }
 
     // MARK: Плавающая шапка
@@ -142,7 +159,7 @@ struct ContentView: View {
 
     private func header(_ palette: Palette) -> some View {
         HStack {
-            Button { showCities = true } label: {
+            Button { modal.present(.cities) } label: {
                 HStack(spacing: 8) {
                     Text(city.name)
                         .font(.system(size: 26, weight: .heavy))
@@ -160,7 +177,7 @@ struct ContentView: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel("Выбрать город, сейчас \(city.name)")
             Spacer()
-            Button { showSettings = true } label: {
+            Button { modal.present(.settings) } label: {
                 Image(systemName: "paintpalette")
                     .font(.system(size: 18, weight: .bold))
                     .frame(width: 48, height: 48)
@@ -229,80 +246,159 @@ struct ContentView: View {
 
 struct CitiesView: View {
     @EnvironmentObject var store: WeatherStore
+    @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
     @Binding var selected: Int
+    var onClose: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [City] = []
 
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if query.isEmpty {
-                    ForEach(Array(store.cities.enumerated()), id: \.element.id) { index, city in
-                        Button { open(city) } label: {
-                            HStack(spacing: 12) {
-                                if let f = store.forecasts[city.id] {
-                                    WeatherIcon(code: f.current.weather_code, day: f.current.is_day == 1, size: 26)
-                                        .frame(width: 34)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(city.name).font(.headline)
-                                    if index == 0 {
-                                        Text("в виджете").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                                if let t = store.forecasts[city.id]?.current.temperature_2m {
-                                    Text(deg(t)).font(.title3.weight(.semibold))
-                                }
-                                if city.id == selected {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
-                                }
-                            }
-                            .contentShape(Rectangle())
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Города").font(.system(size: 22, weight: .heavy))
+                    Spacer()
+                    Button { close() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: 44, height: 44)
+                            .background(p.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Закрыть")
+                }
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(p.muted)
+                    TextField("Поиск города", text: $query)
+                        .textInputAutocapitalization(.words)
+                        .disableAutocorrection(true)
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(p.muted)
                         }
                     }
-                    .onDelete { offsets in
-                        if store.cities.count > offsets.count { store.cities.remove(atOffsets: offsets) }
-                    }
-                    .onMove { store.cities.move(fromOffsets: $0, toOffset: $1) }
-                } else {
-                    ForEach(results) { city in
-                        Button {
-                            store.add(city)
-                            open(city)
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(city.name)
-                                Text([city.admin1, city.country].compactMap { $0 }.joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .inner(radius: 16)
+
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    VStack(spacing: 8) {
+                        ForEach(Array(store.cities.enumerated()), id: \.element.id) { index, city in
+                            HStack(spacing: 10) {
+                                Button { open(city) } label: {
+                                    HStack(spacing: 12) {
+                                        if let f = store.forecasts[city.id] {
+                                            WeatherIcon(code: f.current.weather_code, day: f.current.is_day == 1, size: 26)
+                                                .frame(width: 34)
+                                        }
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(city.name).font(.system(size: 16, weight: .heavy))
+                                            if index == 0 {
+                                                Text("в виджете").font(.system(size: 12)).foregroundStyle(p.muted)
+                                            }
+                                        }
+                                        Spacer()
+                                        if let t = store.forecasts[city.id]?.current.temperature_2m {
+                                            Text(deg(t)).font(.system(size: 18, weight: .heavy))
+                                        }
+                                        if city.id == selected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundStyle(p.accent)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressStyle())
+
+                                if index > 0 {
+                                    Button {
+                                        withAnimation(.smooth) {
+                                            let moved = store.cities.remove(at: index)
+                                            store.cities.insert(moved, at: 0)
+                                        }
+                                    } label: {
+                                        Image(systemName: "arrow.up.to.line")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .frame(width: 34, height: 34)
+                                            .background(p.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                    .accessibilityLabel("Сделать главным для виджета")
+                                }
+
+                                if store.cities.count > 1 {
+                                    Button {
+                                        withAnimation(.smooth) {
+                                            store.cities.removeAll { $0.id == city.id }
+                                        }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .frame(width: 34, height: 34)
+                                            .background(p.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                    .accessibilityLabel("Удалить")
+                                }
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .inner(radius: 18)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(results) { city in
+                            Button {
+                                store.add(city)
+                                open(city)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(city.name).font(.system(size: 16, weight: .heavy))
+                                        Text([city.admin1, city.country].compactMap { $0 }.joined(separator: ", "))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(p.muted)
+                                    }
+                                    Spacer()
+                                    Chip(text: "Выбрать")
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .inner(radius: 18)
+                            }
+                            .buttonStyle(PressStyle())
                         }
                     }
                 }
             }
-            .tint(.primary)
-            .scrollContentBackground(.hidden)
-            .navigationTitle("Города")
-            .toolbar { EditButton() }
-            .searchable(text: $query, prompt: "Поиск города")
-            .task(id: query) {
-                results = []
-                guard query.count >= 2 else { return }
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                results = await store.search(query)
-            }
+            .padding(18)
         }
-        .sheetGlass()
-        .presentationDetents([.medium, .large])
-        .presentationCornerRadius(34)
+        .contentMargins(.vertical, 12, for: .scrollIndicators)
+        .foregroundStyle(p.ink)
+        .task(id: query) {
+            results = []
+            guard query.count >= 2 else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            results = await store.search(query)
+        }
     }
 
     private func open(_ city: City) {
         selected = city.id
-        dismiss()
+        close()
     }
 }
 
@@ -313,8 +409,13 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
+    var onClose: (() -> Void)? = nil
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
 
     private var transparencyBinding: Binding<Double> {
         Binding(
@@ -330,7 +431,7 @@ struct SettingsView: View {
                 HStack {
                     Text("Оформление").font(.system(size: 22, weight: .heavy))
                     Spacer()
-                    Button { dismiss() } label: {
+                    Button { close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .bold))
                             .frame(width: 44, height: 44)
@@ -369,9 +470,6 @@ struct SettingsView: View {
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
-        .sheetGlass()
-        .presentationDetents([.medium, .large])
-        .presentationCornerRadius(34)
         .sensoryFeedback(.selection, trigger: themeID)
     }
 

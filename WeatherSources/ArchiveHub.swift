@@ -102,6 +102,7 @@ private struct CompareMonthPoint: Identifiable {
 
 struct ClimateView: View {
     @EnvironmentObject var monitor: MonitorStore
+    @EnvironmentObject var modal: ModalRouter
     @Environment(\.palette) private var p
     let city: City
     var openYear: ((Int) -> Void)? = nil
@@ -113,8 +114,11 @@ struct ClimateView: View {
     @State private var showAllHistory = false
     @State private var compYearA: Int
     @State private var compYearB: Int
-    @State private var daySheet: ArchiveDayTarget?
     @State private var anomalyFlags = TouchFlags()
+
+    private func openDay(_ target: ArchiveDayTarget) {
+        modal.present(.archiveDay(city: city, target: target))
+    }
 
     private let monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль",
                               "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -205,11 +209,6 @@ struct ClimateView: View {
         .task(id: "\(city.id)-\(compYearA)-\(compYearB)") {
             await monitor.loadYear(city: city, year: compYearA)
             await monitor.loadYear(city: city, year: compYearB)
-        }
-        .sheet(item: $daySheet) { target in
-            ArchiveDaySheet(city: city, target: target)
-                .environmentObject(monitor)
-                .environment(\.palette, p)
         }
     }
 
@@ -473,14 +472,14 @@ struct ClimateView: View {
                         value: coldRec.flatMap { $0.min ?? $0.mean }.map { signed($0) + "°" } ?? "—",
                         note: coldRec.map { "\(String($0.year)) год" },
                         valueColor: coldColor,
-                        action: coldRec.map { rec in { daySheet = ArchiveDayTarget(year: rec.year, month: histMonth, day: safeDay) } }
+                        action: coldRec.map { rec in { openDay(ArchiveDayTarget(year: rec.year, month: histMonth, day: safeDay)) } }
                     )
                     MetricBubble(
                         label: "рекорд тепла",
                         value: hotRec.flatMap { $0.max ?? $0.mean }.map { signed($0) + "°" } ?? "—",
                         note: hotRec.map { "\(String($0.year)) год" },
                         valueColor: warmColor,
-                        action: hotRec.map { rec in { daySheet = ArchiveDayTarget(year: rec.year, month: histMonth, day: safeDay) } }
+                        action: hotRec.map { rec in { openDay(ArchiveDayTarget(year: rec.year, month: histMonth, day: safeDay)) } }
                     )
                 }
 
@@ -489,7 +488,7 @@ struct ClimateView: View {
                         let dev: Double? = (item.mean != nil && dayNorm != nil) ? (item.mean! - dayNorm!) : nil
                         let col = p.trendColor(actual: item.mean, norm: dayNorm, threshold: 0.05)
                         Button {
-                            daySheet = ArchiveDayTarget(year: item.year, month: histMonth, day: safeDay)
+                            openDay(ArchiveDayTarget(year: item.year, month: histMonth, day: safeDay))
                         } label: {
                             HStack(spacing: 10) {
                                 Text(String(item.year))
@@ -700,14 +699,14 @@ struct ClimateView: View {
                         value: rec.minTempDay.map { signed($0.value) + "°" } ?? "—",
                         note: rec.minTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
                         valueColor: coldColor,
-                        action: rec.minTempDay.map { d in { daySheet = d.target } }
+                        action: rec.minTempDay.map { d in { openDay(d.target) } }
                     )
                     MetricBubble(
                         label: "абс. максимум",
                         value: rec.maxTempDay.map { signed($0.value) + "°" } ?? "—",
                         note: rec.maxTempDay.map { "\($0.day) \(shortGen[$0.month - 1]) \(String($0.year))" },
                         valueColor: warmColor,
-                        action: rec.maxTempDay.map { d in { daySheet = d.target } }
+                        action: rec.maxTempDay.map { d in { openDay(d.target) } }
                     )
                     MetricBubble(
                         label: "холодный год",
