@@ -10,6 +10,7 @@ struct SheetRequest: Identifiable {
 struct ChartSheet: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetPull) private var sheetPull
 
     let forecast: Forecast
     let air: [Int: Double]
@@ -140,6 +141,7 @@ struct ChartSheet: View {
             // Свайп влево/вправо листает дни; вертикаль — обычная прокрутка,
             // а сверху тянется вниз и закрывается само окно (системный жест).
             .background(DaySwipeHook(flags: flags) { left, startX in swipeDays(left ? -100 : 100, startX: startX) })
+            .background(SheetPullDownHook(flags: flags, onDrag: sheetPull.onDrag, onEnd: sheetPull.onEnd))
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
@@ -424,6 +426,7 @@ struct ArchiveDaySheet: View {
     @EnvironmentObject var monitor: MonitorStore
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetPull) private var sheetPull
 
     let city: City
     var onClose: (() -> Void)? = nil
@@ -544,6 +547,7 @@ struct ArchiveDaySheet: View {
                 if !left, startX < 36 { close(); return }
                 step(left ? 1 : -1)
             })
+            .background(SheetPullDownHook(flags: flags, onDrag: sheetPull.onDrag, onEnd: sheetPull.onEnd))
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)

@@ -33,8 +33,24 @@ final class ModalRouter: ObservableObject {
     }
 }
 
-/// Полупрозрачная модальная карточка прямо в иерархии ContentView поверх живого фона неба и карточек —
-/// без системного непрозрачного фона UIKit `.sheet`.
+struct SheetPullActions {
+    var onDrag: (CGFloat) -> Void = { _ in }
+    var onEnd: (CGFloat, CGFloat) -> Void = { _, _ in }
+}
+
+private struct SheetPullKey: EnvironmentKey {
+    static let defaultValue = SheetPullActions()
+}
+
+extension EnvironmentValues {
+    var sheetPull: SheetPullActions {
+        get { self[SheetPullKey.self] }
+        set { self[SheetPullKey.self] = newValue }
+    }
+}
+
+/// Полноэкранная полупрозрачная шторка прямо в иерархии ContentView поверх размытого живого фона —
+/// без системного непрозрачного фона UIKit `.sheet` и с нативным закрытием свайпом сверху вниз.
 struct GlassModalContainer<Content: View>: View {
     @Environment(\.palette) private var p
     let topInset: CGFloat
@@ -44,75 +60,84 @@ struct GlassModalContainer<Content: View>: View {
 
     @State private var dragY: CGFloat = 0
 
+    private func finishDrag(_ dy: CGFloat, _ vy: CGFloat) {
+        if dy > 110 || vy > 700 {
+            onDismiss()
+        } else {
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                dragY = 0
+            }
+        }
+    }
+
     var body: some View {
         let a = p.glassAlpha
         let blurFactor = min(1.0, max(0.0, p.glassBlur / 28.0))
         let matOpacity = a >= 0.96 ? 0.0 : min(0.32, (0.08 + 0.24 * a) * blurFactor)
         let cardAlpha = a * a * 0.25 + a * 0.75
         let scrimAlpha = p.isDark ? (0.18 + 0.24 * a) : (0.10 + 0.20 * a)
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 34,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 34,
+            style: .continuous
+        )
 
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(scrimAlpha)
-                .ignoresSafeArea()
-                .onTapGesture { onDismiss() }
+        GeometryReader { screen in
+            let sheetHeight = max(320, screen.size.height - topInset - 8)
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(scrimAlpha)
+                    .frame(width: screen.size.width, height: screen.size.height)
+                    .onTapGesture { onDismiss() }
 
-            VStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    Capsule()
-                        .fill(p.ink.opacity(0.32))
-                        .frame(width: 40, height: 5)
-                        .padding(.top, 10)
-                        .padding(.bottom, 6)
-                }
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { val in
-                            dragY = max(0, val.translation.height)
-                        }
-                        .onEnded { val in
-                            if val.translation.height > 90 || val.predictedEndTranslation.height > 220 {
-                                onDismiss()
-                            } else {
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                    dragY = 0
-                                }
-                            }
-                        }
-                )
-
-                content()
-                    .padding(.bottom, bottomInset)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                ZStack {
-                    if matOpacity > 0.01 {
-                        RoundedRectangle(cornerRadius: 34, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .opacity(matOpacity)
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(p.ink.opacity(0.32))
+                            .frame(width: 40, height: 5)
+                            .padding(.top, 10)
+                            .padding(.bottom, 6)
                     }
-                    RoundedRectangle(cornerRadius: 34, style: .continuous)
-                        .fill(p.cardBase.opacity(cardAlpha))
-                    // Мягкий верхний стеклянный блик для объёма и читаемости при высокой прозрачности.
-                    LinearGradient(
-                        colors: [Color.white.opacity(p.isDark ? 0.07 : 0.22), Color.clear],
-                        startPoint: .top, endPoint: .center
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 6)
+                            .onChanged { val in
+                                dragY = max(0, val.translation.height)
+                            }
+                            .onEnded { val in
+                                finishDrag(val.translation.height, val.predictedEndTranslation.height * 2.5)
+                            }
                     )
+
+                    content()
+                        .environment(\.sheetPull, SheetPullActions(
+                            onDrag: { dy in dragY = dy },
+                            onEnd: { dy, vy in finishDrag(dy, vy) }
+                        ))
+                        .safeAreaPadding(.bottom, bottomInset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .ignoresSafeArea(edges: .bottom)
+                .frame(width: screen.size.width, height: sheetHeight, alignment: .top)
+                .background {
+                    ZStack {
+                        if matOpacity > 0.01 {
+                            shape.fill(.ultraThinMaterial).opacity(matOpacity)
+                        }
+                        shape.fill(p.cardBase.opacity(cardAlpha))
+                        LinearGradient(
+                            colors: [Color.white.opacity(p.isDark ? 0.06 : 0.18), Color.clear],
+                            startPoint: .top, endPoint: .center
+                        )
+                    }
+                }
+                .clipShape(shape)
+                .shadow(color: p.shadow.opacity(0.25 + 0.55 * a), radius: 22, y: -4)
+                .offset(y: dragY)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    .strokeBorder(p.edge, lineWidth: 1)
-            )
-            .shadow(color: p.shadow.opacity(0.3 + 0.7 * a), radius: 24, y: -4)
-            .padding(.top, topInset + 10)
-            .padding(.horizontal, 6)
-            .ignoresSafeArea(edges: .bottom)
-            .offset(y: dragY)
+            .frame(width: screen.size.width, height: screen.size.height)
         }
+        .ignoresSafeArea()
     }
 }

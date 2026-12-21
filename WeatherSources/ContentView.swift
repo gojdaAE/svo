@@ -104,6 +104,7 @@ struct ContentView: View {
                             }
                         }
                     }
+                    .ignoresSafeArea()
                     .zIndex(50)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
@@ -257,6 +258,7 @@ struct CitiesView: View {
     @EnvironmentObject var store: WeatherStore
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetPull) private var sheetPull
     @Binding var selected: Int
     var onClose: (() -> Void)? = nil
     @State private var query = ""
@@ -393,6 +395,7 @@ struct CitiesView: View {
                 }
             }
             .padding(18)
+            .background(SheetPullDownHook(onDrag: sheetPull.onDrag, onEnd: sheetPull.onEnd))
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)
@@ -416,6 +419,7 @@ struct CitiesView: View {
 struct SettingsView: View {
     @Environment(\.palette) private var p
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.sheetPull) private var sheetPull
     @AppStorage("theme") private var themeID = "auto"
     @AppStorage("glassOpacity") private var glassOpacity = 0.72
     @AppStorage("glassBlur") private var glassBlur = 18.0
@@ -490,6 +494,7 @@ struct SettingsView: View {
                 }
             }
             .padding(18)
+            .background(SheetPullDownHook(onDrag: sheetPull.onDrag, onEnd: sheetPull.onEnd))
         }
         .contentMargins(.vertical, 12, for: .scrollIndicators)
         .foregroundStyle(p.ink)

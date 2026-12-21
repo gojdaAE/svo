@@ -143,3 +143,105 @@ struct DaySwipeHook: UIViewRepresentable {
         }
     }
 }
+
+/// Подключает к UIScrollView шторки закрытие свайпом сверху вниз (как у системного `.sheet`),
+/// когда прокрутка находится в самом верху.
+struct SheetPullDownHook: UIViewRepresentable {
+    var flags: TouchFlags? = nil
+    var onDrag: (CGFloat) -> Void
+    var onEnd: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> HookView {
+        let view = HookView()
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: HookView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class HookView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator?.attach(from: self)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: SheetPullDownHook
+        private weak var host: UIScrollView?
+        private var pan: UIPanGestureRecognizer?
+        private var pulling = false
+
+        init(_ parent: SheetPullDownHook) { self.parent = parent }
+
+        deinit {
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+        }
+
+        func attach(from view: UIView) {
+            guard host == nil else { return }
+            var current = view.superview
+            while let v = current, !(v is UIScrollView) { current = v.superview }
+            guard let scroll = current as? UIScrollView else { return }
+            host = scroll
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            pan.delegate = self
+            pan.cancelsTouchesInView = false
+            pan.delaysTouchesBegan = false
+            scroll.addGestureRecognizer(pan)
+            self.pan = pan
+        }
+
+        @objc func handle(_ g: UIPanGestureRecognizer) {
+            guard let scroll = host else { return }
+            let topOffset = -scroll.adjustedContentInset.top
+            switch g.state {
+            case .began:
+                pulling = scroll.contentOffset.y <= topOffset + 4
+            case .changed:
+                guard pulling else { return }
+                let dy = max(0, g.translation(in: scroll.window).y)
+                if dy > 0 {
+                    scroll.contentOffset.y = topOffset
+                }
+                parent.onDrag(dy)
+            case .ended, .cancelled, .failed:
+                guard pulling else { return }
+                pulling = false
+                let dy = max(0, g.translation(in: scroll.window).y)
+                let vy = g.velocity(in: scroll.window).y
+                parent.onEnd(dy, vy)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer,
+                  let scroll = host,
+                  parent.flags?.scrubbing != true else { return false }
+            let v = pan.velocity(in: scroll)
+            let topOffset = -scroll.adjustedContentInset.top
+            return v.y > 0 && v.y > abs(v.x) * 1.15 && scroll.contentOffset.y <= topOffset + 4
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var v = touch.view
+            while let current = v {
+                if current is UISlider { return false }
+                if current === host { break }
+                v = current.superview
+            }
+            return true
+        }
+    }
+}
